@@ -539,9 +539,7 @@ async function loadAccount(next, restoredDraft='') {
     if (mine !== epoch) return;
     chats = loaded;
     active = chats.find((c) => !org.get(c.id)?.archived)?.id || null;
-    if(restoredDraft) {
-      active=null;workspace?.blank();drafts.set(null,restoredDraft);$('prompt').value=restoredDraft;
-    } else if (next && current()) await hydrateChats(db, next.user.id, [current()], accountLife.signal);
+    if(!restoredDraft && next && current()) await hydrateChats(db, next.user.id, [current()], accountLife.signal);
   } catch (e) {
     if (mine === epoch) {
       conflict = true;
@@ -1191,7 +1189,8 @@ async function start() {
     }
     const { data, error } = await db.auth.getSession();
     if (error) authError = 'Не удалось восстановить вход. Войдите снова.';
-    await loadAccount(data?.session || null, (code&&!authError&&!denied&&data?.session)||!data?.session?restoredDraft:'');
+    const restoreAllowed=(!data?.session)||(!!code&&!authError&&!denied&&!!data.session);
+    await loadAccount(data?.session || null,restoreAllowed?restoredDraft:'');
     db.auth.onAuthStateChange((event, next) => {
       setTimeout(() => {
         if (!initialized || owner() !== (next?.user.id || null)) loadAccount(next);

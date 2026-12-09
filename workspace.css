@@ -848,3 +848,8 @@ main {
   :root[data-interface='simple'] .composebar {gap:6px;}
   #topLogin {font-size:11px;padding:7px 8px;}
 }
+
+/* Keep basic settings short; selected advanced pages remain reachable by explicit navigation. */
+:root[data-interface='simple'] #categories [data-section]:not([data-section='appearance']):not([data-section='intelligence']):not([data-section='account']):not([aria-current='true']) {display:none;}
+:root[data-interface='simple'] .advanced-settings-search {display:none;}
+:root[data-interface='simple'] #categories {max-height:none;}

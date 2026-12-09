@@ -119,6 +119,7 @@ export function initPreferences(api, refresh) {
     }),
   );
   const query = field('Найти настройку', 'search');
+  query.wrap.classList.add('advanced-settings-search');
   query.control.id = 'settingsQuery';
   $('prefs').querySelector('.settings-grid').before(query.wrap);
   query.control.oninput = () => {

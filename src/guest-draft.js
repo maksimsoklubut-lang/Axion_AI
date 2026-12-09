@@ -16,5 +16,5 @@ export function takeGuestDraft(storage,now=Date.now()){
 }
 export function clearGuestDraft(storage){try{storage.removeItem(KEY)}catch{}}
 export function composerCanSubmit({locked,owner,ready,text,attachments=0}){
-  return !locked && (!!String(text||'').trim() || (owner&&attachments>0)) && (!owner||ready);
+  return !locked && (!!String(text||'').trim() || (!!owner&&attachments>0)) && (!owner||ready);
 }

@@ -27,6 +27,7 @@ export function mountWorkspace(api) {
     const advanced=!simple();
     document.documentElement.dataset.interface=advanced?'advanced':'simple';
     $('interfaceMode').setAttribute('aria-pressed',String(advanced));
+    const modeSetting=$('ws-interface');if(modeSetting)modeSetting.value=advanced?'advanced':'simple';
     $('interfaceMode').querySelector('span').textContent=advanced?'Простой режим':'Расширенный режим';
     for(const b of nav.querySelectorAll('[data-route]'))b.hidden=!advanced&&!basic.has(b.dataset.route)&&b.dataset.route!==section;
   }
