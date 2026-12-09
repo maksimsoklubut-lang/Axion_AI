@@ -15,7 +15,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js';
+import { Backend } from './src/service.js?v=cloud-diagnostics-1';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -94,6 +94,15 @@ function advisory() {
         : !live()
           ? 'Сервер недоступен · история доступна'
           : 'Проверяйте важную информацию';
+  if (owner() && !live() && !chatTarget() && !conflict) {
+    const diagnosis = service?.cloudDiagnostic?.();
+    if (diagnosis) foot.textContent = diagnosis;
+    const retry = button('Проверить подключение', null, 'text-link');
+    retry.textContent = 'Повторить проверку';
+    retry.disabled = !!busy || !service;
+    retry.onclick = () => { void service?.poll(true); };
+    foot.append(' · ', retry);
+  }
 }
 function controls() {
   const blocked = locked(),
@@ -104,6 +113,8 @@ function controls() {
     .querySelectorAll('.message-actions')
     .forEach((n) => (n.inert = blocked));
   $('send').disabled = blocked || !ready() || !($('prompt').value.trim() || files.length);
+  $('send').title = !owner() ? 'Войдите через Google' : conflict ? 'Сначала восстановите синхронизацию истории' :
+    !chatTarget() ? (service?.cloudDiagnostic?.() || 'Нет доступной модели') : 'Отправить';
   $('send').hidden = generating;
   $('stop').hidden = !generating;
   $('stop').disabled = !!busy?.controller.signal.aborted;
@@ -200,6 +211,7 @@ function updateServer(moved = false) {
   const d = $('diagnostics');
   d.replaceChildren(el('p', '', label));
   if (cloud) d.append(el('p', '', 'Kaggle выключен. Облачные модели Google · только текст, без веб-поиска и файлов.'));
+  else if (!target && service?.cloudDiagnostic?.()) d.append(el('p', '', service.cloudDiagnostic()));
   if (target) {
     d.append(
       el(
@@ -962,7 +974,7 @@ $('importFile').onchange = () => {
   importFile($('importFile').files[0]);
   $('importFile').value = '';
 };
-$('reconnect').onclick = () => service?.poll();
+$('reconnect').onclick = () => service?.poll(true);
 $('menuProfile').onclick = () => {
   $('accountMenu').addEventListener('close', () => settings('account'), { once: true });
   closeDialog($('accountMenu'));
