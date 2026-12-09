@@ -28,6 +28,78 @@ export class Backend {
   live() {
     return lease(this.target, this.config);
   }
+  cloudLive() {
+    const context = this.account();
+    return context.owner && this.cloud?.owner === context.owner &&
+      this.cloud.epoch === context.epoch && this.cloud.expires > Date.now()
+      ? this.cloud.target : null;
+  }
+  chatTarget() {
+    const local = this.live();
+    return local ? (this.state === 'online' ? local : null) : this.cloudLive();
+  }
+  async refreshCloud() {
+    const context = this.account();
+    const seq = (this.cloudSeq || 0) + 1;
+    this.cloudSeq = seq;
+    const valid = () => seq === this.cloudSeq && this.account().epoch === context.epoch &&
+      this.account().owner === context.owner;
+    if (!context.owner || this.live()) {
+      if (this.cloud) { this.cloud = null; this.changed(false); }
+      return;
+    }
+    try {
+      const base = new URL(this.config.supabaseUrl);
+      if (base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co') ||
+        base.username || base.password || base.port || base.pathname !== '/') throw Error();
+      const target = {
+        provider: 'gemini', instance: 'axion-gemini-cloud', base: base.origin + '/functions/v1/axion-gemini',
+        max_tokens: 4096, vision: false
+      };
+      const { data, error } = await this.db.auth.getSession();
+      if (error || !valid() || data.session?.user.id !== context.owner) throw Error();
+      const r = await fetch(target.base, {
+        headers: { Authorization: 'Bearer ' + data.session.access_token, apikey: this.config.publishableKey },
+        cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!r.ok || !(await r.json()).available) throw Error();
+      if (valid() && !this.live()) {
+        this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 60000 };
+        this.changed(false);
+      }
+    } catch {
+      if (valid()) { this.cloud = null; this.changed(false); }
+    }
+  }
+  async cloudApi(path, options, target) {
+    const context = this.account();
+    const valid = () => context.owner && this.account().epoch === context.epoch &&
+      this.account().owner === context.owner;
+    const base = new URL(this.config.supabaseUrl);
+    if (path !== '/api/chat' || options.method !== 'POST' || !valid() ||
+      target.base !== base.origin + '/functions/v1/axion-gemini' ||
+      base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co'))
+      throw Error('Облачный маршрут недоступен.');
+    const { data, error } = await this.db.auth.getSession();
+    if (error || !valid() || data.session?.user.id !== context.owner) throw Error('Войдите снова.');
+    options.signal?.throwIfAborted();
+    const response = await fetch(target.base, {
+      ...options, headers: {
+        Authorization: 'Bearer ' + data.session.access_token,
+        apikey: this.config.publishableKey, 'Content-Type': 'application/json'
+      }, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer'
+    });
+    if (!valid()) { await response.body?.cancel(); throw Error('Аккаунт изменился.'); }
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw Error(response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :
+        result.error === 'context_limit' ? 'Контекст слишком длинный для облачного режима. Начните новый чат.' :
+        result.error === 'quota_unavailable' ? 'Квота облачного сервера не настроена.' :
+        'Gemini недоступен (HTTP ' + response.status + ').');
+    }
+    return response;
+  }
   resetScope() {
     this.scope = null;
   }
@@ -72,6 +144,7 @@ export class Backend {
       this.set(null, 'interrupted');
     } finally {
       clearTimeout(timeout);
+      if (seq === this.sequence) void this.refreshCloud();
       if (seq === this.sequence && this.attempts < 6) {
         this.timer = setTimeout(
           () => this.poll(),
@@ -85,6 +158,7 @@ export class Backend {
     }
   }
   async api(path, options = {}, target = this.target) {
+    if (target?.provider === 'gemini') return this.cloudApi(path, options, target);
     const context = this.account();
     const valid = () =>
       context.owner && this.account().epoch === context.epoch && sameTarget(target, this.live());
