@@ -38,21 +38,26 @@ export class Backend {
     const local = this.live();
     return local ? (this.state === 'online' ? local : null) : this.cloudLive();
   }
-  async refreshCloud() {
+  async refreshCloud(force = false) {
     const context = this.account();
     // Reuse a recently verified cloud route; avoid an Edge Function call every heartbeat.
-    if (!this.live() && this.cloudLive() && this.cloud.expires - Date.now() > 60000) return;
-    if (!this.live() && this.cloudProbe?.owner === context.owner &&
+    if (!force && !this.live() && this.cloudLive() && this.cloud.expires - Date.now() > 60000) return;
+    if (!force && !this.live() && this.cloudProbe?.owner === context.owner &&
         this.cloudProbe.epoch === context.epoch && this.cloudProbe.until > Date.now()) return;
     const seq = (this.cloudSeq || 0) + 1;
     this.cloudSeq = seq;
     const valid = () => seq === this.cloudSeq && this.account().epoch === context.epoch &&
       this.account().owner === context.owner;
     if (!context.owner || this.live()) {
-      if (this.cloud) { this.cloud = null; this.changed(false); }
+      const hadCloud = this.cloud || this.cloudStatus;
+      this.cloud = null;
+      this.cloudStatus = null;
+      if (hadCloud) this.changed(false);
       return;
     }
     this.cloudProbe = { owner: context.owner, epoch: context.epoch, until: Date.now() + 30000 };
+    this.cloudStatus = { owner: context.owner, epoch: context.epoch, text: 'Проверка облачного API…' };
+    let failure = 'Не удалось подключиться к Edge Function (сеть, CORS или тайм-аут).';
     try {
       const base = new URL(this.config.supabaseUrl);
       if (base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co') ||
@@ -62,23 +67,46 @@ export class Backend {
         max_tokens: 4096, vision: false
       };
       const { data, error } = await this.db.auth.getSession();
-      if (error || !valid() || data.session?.user.id !== context.owner) throw Error();
+      if (error || !valid() || data.session?.user.id !== context.owner) {
+        failure = 'Сессия Supabase недоступна. Войдите снова.';
+        throw Error();
+      }
       const r = await fetch(target.base, {
         headers: { Authorization: 'Bearer ' + data.session.access_token, apikey: this.config.publishableKey },
         cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         signal: AbortSignal.timeout(8000)
       });
-      if (!r.ok) throw Error();
+      if (!r.ok) {
+        const info = await r.json().catch(() => ({}));
+        const knownErrors = {
+          cloud_disabled: 'Проверьте AXION_GEMINI_ENABLED, GEMINI_API_KEY и список разрешённых email в Secrets.',
+          not_allowed: 'Этот аккаунт не входит в список AXION_GEMINI_ALLOWED_EMAILS.',
+          auth: 'Не удалось подтвердить сессию Supabase.',
+          origin: 'Адрес сайта не разрешён в Edge Function.',
+        };
+        failure = 'Edge Function HTTP ' + r.status + ': ' +
+          (Object.hasOwn(knownErrors, info?.error) ? knownErrors[info.error] :
+            r.status === 401 ? 'Проверьте авторизацию и настройки JWT функции.' :
+            r.status === 404 ? 'Функция axion-gemini не найдена.' :
+            r.status === 503 ? 'Функция недоступна. Проверьте deployment и логи.' :
+            'Проверьте логи axion-gemini.');
+        throw Error();
+      }
       const info = await r.json();
-      if (!info.available) throw Error();
+      if (!info.available) { failure = 'Edge Function вернула неожиданный ответ проверки.'; throw Error(); }
       const known = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it'];
       target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : [known[0]];
       if (valid() && !this.live()) {
         this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 180000 };
+        this.cloudStatus = { owner: context.owner, epoch: context.epoch, text: 'Облачный API доступен.' };
         this.changed(false);
       }
     } catch {
-      if (valid()) { this.cloud = null; this.changed(false); }
+      if (valid()) {
+        this.cloud = null;
+        this.cloudStatus = { owner: context.owner, epoch: context.epoch, text: failure };
+        this.changed(false);
+      }
     }
   }
   async cloudApi(path, options, target) {
@@ -112,6 +140,11 @@ export class Backend {
     }
     return response;
   }
+  cloudDiagnostic() {
+    const context = this.account();
+    return context.owner && this.cloudStatus?.owner === context.owner && this.cloudStatus.epoch === context.epoch
+      ? this.cloudStatus.text : '';
+  }
   resetScope() {
     this.scope = null;
   }
@@ -122,7 +155,7 @@ export class Backend {
     this.state = state;
     this.changed(moved);
   }
-  async poll() {
+  async poll(forceCloud = false) {
     clearTimeout(this.timer);
     this.lookup?.abort();
     const lookup = new AbortController();
@@ -156,7 +189,7 @@ export class Backend {
       this.set(null, 'interrupted');
     } finally {
       clearTimeout(timeout);
-      if (seq === this.sequence) void this.refreshCloud();
+      if (seq === this.sequence) void this.refreshCloud(forceCloud);
       if (seq === this.sequence && this.attempts < 6) {
         this.timer = setTimeout(
           () => this.poll(),
