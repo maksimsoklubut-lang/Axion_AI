@@ -52,7 +52,10 @@ const owner = () => session?.user.id || null;
 const current = () => chats.find((c) => c.id === active);
 const locked = () => !!busy || loading || oauthBusy;
 const live = () => service?.live();
-const ready = () => !!owner() && !!live() && service.state === 'online' && !conflict;
+const chatTarget = () => service?.chatTarget();
+const ready = () => !!owner() && !!chatTarget() && !conflict;
+const localReady = () => ready() && chatTarget()?.provider !== 'gemini';
+let cloudConsentEpoch = -1;
 function validJob(job) {
   return busy === job && epoch === job.epoch;
 }
@@ -86,9 +89,11 @@ function advisory() {
   } else
     foot.textContent = conflict
       ? 'Сохранение приостановлено · проверьте синхронизацию'
-      : !live()
-        ? 'Сервер недоступен · история доступна'
-        : 'Проверяйте важную информацию';
+      : chatTarget()?.provider === 'gemini'
+        ? 'Gemini · облачный текстовый режим · контекст передаётся Google'
+        : !live()
+          ? 'Сервер недоступен · история доступна'
+          : 'Проверяйте важную информацию';
 }
 function controls() {
   const blocked = locked(),
@@ -102,12 +107,12 @@ function controls() {
   $('send').hidden = generating;
   $('stop').hidden = !generating;
   $('stop').disabled = !!busy?.controller.signal.aborted;
-  $('attach').disabled = blocked || !ready();
+  $('attach').disabled = blocked || !localReady();
   $('prompt').readOnly = !!busy;
   $('login').disabled = blocked || !db;
   $('logout').disabled = blocked;
   $('import').disabled = blocked || conflict;
-  $('thinking').disabled = $('search').disabled = $('composerProfile').disabled = blocked;
+  $('thinking').disabled = $('search').disabled = $('composerProfile').disabled = blocked || chatTarget()?.provider === 'gemini';
   $('menuAuth').disabled = blocked || !db;
 }
 function updateAccount() {
@@ -171,10 +176,13 @@ function updateAccount() {
 function updateServer(moved = false) {
   const state = service?.state || 'connecting',
     target = service?.target;
-  $('server').dataset.state = state;
-  $('serverText').textContent = service?.label || 'Подключение';
+  const cloud = chatTarget()?.provider === 'gemini';
+  const label = cloud ? 'Gemini · облако' : service?.label || 'Подключение';
+  $('server').dataset.state = cloud ? 'online' : state;
+  $('serverText').textContent = label;
   const d = $('diagnostics');
-  d.replaceChildren(el('p', '', service?.label || 'Подключение'));
+  d.replaceChildren(el('p', '', label));
+  if (cloud) d.append(el('p', '', 'Kaggle выключен. Gemini 3.5 Flash-Lite · только текст, без веб-поиска и файлов.'));
   if (target) {
     d.append(
       el(
@@ -199,7 +207,7 @@ function updateServer(moved = false) {
   $('reconnect').disabled = !service;
   if (moved) {
     clearFiles();
-    if (busy?.kind === 'generation' || busy?.kind === 'upload') {
+    if ((busy?.kind === 'generation' && busy.target?.provider !== 'gemini') || busy?.kind === 'upload') {
       busy.controller.abort('server');
       notify('Сервер сменился или соединение прервано.');
     }
@@ -406,6 +414,7 @@ async function loadAccount(next) {
   clearFiles();
   service?.resetScope();
   session = next;
+  void service?.refreshCloud();
   initialized = true;
   loading = true;
   conflict = false;
@@ -716,8 +725,8 @@ async function importFile(file) {
 }
 async function upload(list) {
   if (!list.length || locked()) return;
-  if (!ready()) {
-    notify('Для загрузки файлов нужны вход и доступный сервер.');
+  if (!localReady()) {
+    notify('Для загрузки файлов нужен работающий Kaggle. В облачном режиме доступен только текст.');
     return;
   }
   const target = live(),
@@ -778,9 +787,18 @@ async function send(options = {}) {
       $('prompt').value.trim() ||
       (attachments.length ? 'Проанализируй вложения.' : '');
   if (!text) return;
-  const target = live(),
-    job = begin('generation');
+  const target = chatTarget();
+  if (!target) return;
+  if (target.provider === 'gemini') {
+    if (attachments.length) { notify('Облачный режим не поддерживает вложения.'); return; }
+    if (cloudConsentEpoch !== epoch) {
+      if (!window.confirm('Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены Google Gemini. Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?')) return;
+      cloudConsentEpoch = epoch;
+    }
+  }
+  const job = begin('generation');
   if (!job) return;
+  job.target = target;
   const c = options.branch || current() || makeChat();
   if (!chats.includes(c)) chats.unshift(c);
   active = c.id;
@@ -814,7 +832,7 @@ async function send(options = {}) {
       loop_passes: 1,
       archive: false,
     };
-    m = { role: 'assistant', content: '', reason: '', incomplete: true };
+    m = { role: 'assistant', content: '', reason: '', incomplete: true, ...(target.provider === 'gemini' ? { meta: 'Gemini 3.5 Flash-Lite' } : {}) };
     c.messages.push(m);
     await generate({ service, target, payload, message: m, signal, host: $('messages') });
   } catch (e) {
