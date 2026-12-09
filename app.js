@@ -1,5 +1,5 @@
-import { mountWorkspace } from './src/workspace/workspace.js';
-import { canSelect, cloudRequestModel, outputCap } from './src/workspace/registry.js?v=workspace-5-glm';
+import { mountWorkspace } from './src/workspace/workspace.js?v=community-1';
+import { canSelect, cloudRequestModel, outputCap, supportsThinking } from './src/workspace/registry.js?v=community-1';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -18,7 +18,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=workspace-5-glm';
+import { Backend } from './src/service.js?v=community-1';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -139,7 +139,7 @@ function controls() {
   $('stop').disabled = !!busy?.controller.signal.aborted;
   $('attach').disabled = blocked || !localReady();
   const cloud = routeTarget()?.provider === 'gemini';
-  const glm = cloud && (routeTarget()?.models?.length === 1 ? routeTarget().models[0] : selectedModel) === 'glm-4.7-flash' && !!chatTarget();
+  const glm = cloud && supportsThinking(routeTarget()?.models?.length === 1 ? routeTarget().models[0] : selectedModel, routeTarget()) && !!chatTarget();
   $('prefSearch').disabled = $('profile').disabled = $('verify').disabled = cloud;
   $('prefThinking').disabled = blocked || (cloud && !glm);
   const thinking = $('thinking');
@@ -156,7 +156,7 @@ function controls() {
   thinking.parentElement.querySelector('span').textContent = glm
     ? 'Thinking ' + (thinking.value === 'off' ? 'выкл.' : 'вкл.')
     : (thinking.value === 'off' ? 'Мышление выкл.' : 'Мышление');
-  thinking.parentElement.title = glm ? 'GLM Thinking: ' + (thinking.value === 'off' ? 'выключено' : 'включено') : 'Глубина рассуждения · ' + (thinking.selectedOptions[0]?.textContent || '');
+  thinking.parentElement.title = glm ? 'Thinking: ' + (thinking.value === 'off' ? 'выключено' : 'включено') : 'Глубина рассуждения · ' + (thinking.selectedOptions[0]?.textContent || '');
   if (!thinking.dataset.glmListener) {
     thinking.addEventListener('change', () => controls());
     thinking.dataset.glmListener = '1';
@@ -868,10 +868,10 @@ async function send(options = {}) {
       notify('Облачный режим не поддерживает вложения.');
       return;
     }
-    if (cloudConsentEpoch !== epoch) {
+    if (cloudConsentEpoch !== epoch && !selectedModel.startsWith('or:')) {
       if (
         !window.confirm(
-          'Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены выбранному облачному провайдеру (Google или Z.ai). Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?',
+          'Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены выбранному облачному провайдеру (Google, Z.ai или OpenRouter). Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?',
         )
       )
         return;
@@ -884,6 +884,8 @@ async function send(options = {}) {
         ? target.models[0]
         : selectedModel
       : undefined;
+  const isOr = cloudModel?.startsWith('or:');
+  if (isOr && (!target.openrouterSource || !window.confirm('Текст и история передаются OpenRouter и выбранному провайдеру. Источник ключа: '+({personal:'личный',community:'общественный',server:'серверный'}[target.openrouterSource] || 'неизвестный')+'. Владелец ключа может видеть статистику; настройки аккаунта провайдера могут влиять на конфиденциальность. Продолжить?'))) return;
   const reasoningEffort = $('thinking').value;
   const routedModel = cloudRequestModel(cloudModel, target, reasoningEffort);
   const job = begin('generation');
@@ -907,12 +909,13 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=workspace-5-glm'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=community-1'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
       messages: requestMessages(c.messages, target),
       ...(routedModel ? { cloud_model: routedModel } : {}),
+      ...(isOr ? {openrouter_consent:true,openrouter_source:target.openrouterSource} : {}),
       chat_id: c.id,
       reasoning_effort: reasoningEffort,
       web_mode: $('search').value,
@@ -931,7 +934,7 @@ async function send(options = {}) {
       content: '',
       reason: '',
       incomplete: true,
-      ...(target.provider === 'gemini' ? { meta: cloudModel === 'glm-4.7-flash' ? 'Z.ai · облако' : 'Google AI · облако' } : {}),
+      ...(target.provider === 'gemini' ? { meta: isOr ? 'OpenRouter · облако' : cloudModel === 'glm-4.7-flash' ? 'Z.ai · облако' : 'Google AI · облако' } : {}),
     };
     c.messages.push(m);
     requested = true;
@@ -1160,6 +1163,7 @@ workspace = mountWorkspace({
   locked,
   route: routeTarget,
   local: live,
+  community: (action,values) => service.community(action,values,accountLife.signal),
   localState: () => service?.label || 'Подключение',
   model: () => selectedModel,
   choose(id) {

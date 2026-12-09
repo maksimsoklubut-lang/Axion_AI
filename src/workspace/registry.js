@@ -50,13 +50,19 @@ export const models = [
   },
 ];
 export const cloudIds = models.filter((m) => m.id !== 'local' && m.id !== 'auto').map((m) => m.id);
-export const modelName = (id) => models.find((m) => m.id === (id === 'glm-4.7-flash-thinking' ? 'glm-4.7-flash' : id))?.name;
+export const modelName = (id, route) => models.find((m) => m.id === (id === 'glm-4.7-flash-thinking' ? 'glm-4.7-flash' : id))?.name || route?.openrouterModels?.find(m=>m.id===id)?.name || (typeof id==='string' && id.startsWith('or:') ? id.slice(3) : undefined);
+export function explorerModels(route) {
+  return [...models,...(route?.openrouterModels || []).map(m=>({...m,group:'OpenRouter · Free',icon:'spark',description:'Бесплатная текстовая модель · '+m.max_tokens+' токенов вывода максимум'}))];
+}
+export function supportsThinking(id,route) {
+  return id==='glm-4.7-flash' || !!route?.openrouterModels?.find(m=>m.id===id)?.reasoning;
+}
 export function cloudRequestModel(id, target, effort) {
   return id === 'glm-4.7-flash' && target?.legacyGlmThinking && effort !== 'off'
     ? 'glm-4.7-flash-thinking' : id;
 }
 export function outputCap(id, target) {
-  return id === 'glm-4.7-flash' ? 131072 : target?.max_tokens || 131072;
+  return id === 'glm-4.7-flash' ? 131072 : target?.openrouterModels?.find(m=>m.id===id)?.max_tokens || target?.max_tokens || 131072;
 }
 export function canSelect(id, route) {
   if (id === 'auto') return true;
@@ -73,6 +79,7 @@ export const sections = [
   ['agents', 'Агенты', 'branch'],
   ['library', 'Библиотека', 'book'],
   ['analytics', 'Статистика', 'activity'],
+  ['community', 'Community Keys', 'archive'],
 ];
 export const toolsList = [
   ['search', 'Web Search', 'globe', 'local'],

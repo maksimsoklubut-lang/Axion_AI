@@ -1,5 +1,5 @@
 import { $, el, icon } from '../ui.js';
-import { models, canSelect } from './registry.js';
+import { explorerModels, canSelect } from './registry.js?v=community-1';
 import { row, readScoped, saveScoped } from './components.js';
 export function showExplorer(api) {
   const d = $('explorer'),
@@ -14,7 +14,7 @@ export function showExplorer(api) {
     let group = null;
     const route = api.route(),
       records = readScoped(scope, 'usage', []);
-    for (const m of models) {
+    for (const m of explorerModels(route)) {
       if (
         (only && !favorites.has(m.id)) ||
         !(m.name + ' ' + m.group).toLowerCase().includes(input.value.toLowerCase())
