@@ -1,3 +1,445 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#101114"><title>Axion AI — Intelligence</title><link rel="stylesheet" href="style.css"><link rel="icon" href="icon.svg" type="image/svg+xml"></head>
-<body><div class="layout"><aside id="sidebar"><div class="brand"><img src="icon.svg" alt=""><div>Axion<span> AI</span><small>INTELLIGENCE HARNESS</small></div><button id="closeSide" class="icon mobile" aria-label="Закрыть">×</button></div><button id="newChat" class="new">＋ Новый чат</button><div class="sectionLabel">ИСТОРИЯ</div><div id="chats" class="chats"></div><div class="bottom"><div id="accountName">Гостевой режим</div><button id="login" class="google"><span class="g">G</span> Войти через Google</button><button id="logout" hidden>Выйти</button><small id="storage">История на этом устройстве</small><button id="export">Экспорт истории</button></div></aside><main><header><button id="openSide" class="icon mobile" aria-label="Открыть меню">☰</button><div><strong>Axion <span class="dim">v3.9</span></strong><div class="subtitle">Qwen4-35B-A3B · Strata</div></div><div class="headerRight"><div id="server" class="status"><i></i><span>Проверка сервера</span></div><button id="settings" class="icon" aria-label="Настройки">⚙</button></div></header><div id="notice" role="status" hidden></div><section id="thread" aria-live="off"><div id="welcome"><img src="icon.svg" alt=""><div class="eyebrow">AXION INTELLIGENCE</div><h1>Чем могу помочь?</h1><p>Рассуждения, исследования, код и файлы.<br>Твоя история всегда под рукой.</p><div class="suggestions"><button data-prompt="Объясни, как работает Transformer">⌘ <b>Разобраться в теме</b><small>Объяснение сложных идей</small></button><button data-prompt="Напиши полезный скрипт на Python">⌨ <b>Написать код</b><small>Программирование и отладка</small></button><button data-prompt="Найди актуальные новости об искусственном интеллекте">◎ <b>Исследовать интернет</b><small>Поиск и анализ источников</small></button><button data-prompt="Создай документ PDF с кратким планом изучения Python">▤ <b>Создать файл</b><small>Документы и таблицы</small></button></div></div><div id="messages"></div></section><div class="composerWrap"><div id="work" hidden><span class="spinner"></span><span id="workText">Обработка…</span><span id="elapsed"></span></div><div id="attachments"></div><form id="composer"><textarea id="prompt" rows="2" placeholder="Сообщение Axion…" aria-label="Сообщение"></textarea><div class="composebar"><button type="button" class="icon" id="attach" title="Вложения" aria-label="Вложения">＋</button><input id="file" type="file" multiple hidden><select id="thinking" aria-label="Глубина рассуждения"><option value="off">Thinking Off</option><option value="light">Light</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="xhigh">XHigh</option></select><select id="search" aria-label="Поиск"><option value="auto">◎ Auto</option><option value="off">Search Off</option><option value="on">Search On</option><option value="deep">Deep Research</option></select><div class="spacer"></div><button type="button" id="stop" class="send" hidden aria-label="Остановить">■</button><button type="submit" id="send" class="send" aria-label="Отправить">↑</button></div></form><div class="foot" id="foot">Axion может ошибаться. Проверяй важную информацию.</div></div></main></div><dialog id="prefs"><form method="dialog"><div class="dialogHead"><h2>Настройки</h2><button class="icon" aria-label="Закрыть">×</button></div></form><label>Intelligence<select id="profile"><option value="standard">Standard</option><option value="enhanced">Enhanced</option><option value="adaptive" selected>Adaptive</option></select></label><label>Максимум новых токенов<input id="budget" type="number" min="64" max="131072" value="32000"></label><label class="check"><input type="checkbox" id="verify" checked> Самопроверка</label><p class="dim">Настройки хранятся на устройстве. Сервер может ограничить контекст.</p></dialog><script src="config.js"></script><script type="module" src="app.js"></script></body></html>
+<html lang="ru" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: blob: data:; connect-src 'self' https:; worker-src 'self'; frame-src 'self' about:; object-src 'none'; base-uri 'none'; form-action 'self'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#131317" />
+    <title>Axion AI — Рабочее пространство</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="src/theme-init.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#prompt">К сообщению</a>
+    <div class="layout" id="layout">
+      <aside id="sidebar" aria-label="Навигация">
+        <div class="brand">
+          <img src="icon.svg" alt="" width="34" height="34" /><b>Axion<span>AI</span></b
+          ><button
+            type="button"
+            id="collapse"
+            class="icon-button"
+            aria-label="Свернуть меню"
+            title="Свернуть меню"
+          >
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#panel" /></svg>
+          </button>
+        </div>
+        <nav aria-label="Чаты">
+          <button id="newChat" class="new nav-row">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#plus" /></svg>Новый
+            чат<kbd>Alt N</kbd>
+          </button>
+          <button id="findChat" class="nav-row">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#search" /></svg>Поиск
+            чатов<kbd>⌘ K</kbd>
+          </button>
+          <button id="archived" class="nav-row">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#archive" /></svg>Архив
+          </button>
+        </nav>
+        <section class="history">
+          <div class="section-label">
+            <span id="historyTitle">История чатов</span><span id="historyCount"></span>
+          </div>
+          <div id="chats"></div>
+        </section>
+        <div class="side-footer">
+          <button id="server" class="server-row">
+            <i class="status-dot"></i><span id="serverText">Подключение</span
+            ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#right" /></svg>
+          </button>
+          <button id="settings" class="nav-row">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#sliders" /></svg
+            >Настройки
+          </button>
+          <button id="account" class="account-row" aria-haspopup="dialog">
+            <span class="avatar" id="avatar"
+              ><svg class="glyph" aria-hidden="true">
+                <use href="assets/icons.svg#user" /></svg></span
+            ><span class="account-text"
+              ><strong id="accountName">Гостевой режим</strong
+              ><small id="storage">На этом устройстве</small></span
+            ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#down" /></svg>
+          </button>
+        </div>
+      </aside>
+      <button id="shade" aria-label="Закрыть меню" tabindex="-1" hidden></button>
+      <main id="main">
+        <header class="topbar">
+          <button
+            type="button"
+            id="openSide"
+            class="icon-button"
+            aria-label="Открыть меню"
+            title="Открыть меню"
+            aria-controls="sidebar"
+            aria-expanded="false"
+          >
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#panel" /></svg>
+          </button>
+          <div class="breadcrumb">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#grid" /></svg
+            ><span>Пространство</span><i>/</i><b id="crumb">Новый чат</b>
+          </div>
+          <button id="model" class="model" title="Профиль интеллекта">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg>Axion
+            v3.9<svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#down" /></svg>
+          </button>
+        </header>
+        <div id="notice" role="status" hidden>
+          <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#info" /></svg
+          ><span id="noticeText"></span
+          ><button
+            type="button"
+            id="dismiss"
+            class="icon-button"
+            aria-label="Скрыть уведомление"
+            title="Скрыть уведомление"
+          >
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+          </button>
+        </div>
+        <section id="thread" aria-label="Беседа">
+          <div id="welcome" class="workspace">
+            <div class="hero">
+              <div class="hero-copy">
+                <div class="eyebrow">
+                  <span class="tiny-mark"
+                    ><svg class="glyph" aria-hidden="true">
+                      <use href="assets/icons.svg#spark" /></svg></span
+                  >AXION INTELLIGENCE
+                </div>
+                <h1>Чем займёмся<br /><em>сегодня?</em></h1>
+                <p>Исследуйте источники, пишите код и создавайте документы в одном чате.</p>
+              </div>
+              <img class="hero-art" src="assets/orbit.svg" alt="" width="440" height="224" />
+            </div>
+            <div id="welcomeComposer"></div>
+            <section class="starters" aria-labelledby="starterTitle">
+              <h2 id="starterTitle">Быстрый старт</h2>
+              <div class="suggestions">
+                <button
+                  class="starter tone-0"
+                  data-prompt="Объясни, как работает Transformer, на простом примере."
+                >
+                  <span class="starter-top"
+                    ><span class="tile-icon"
+                      ><svg class="glyph" aria-hidden="true">
+                        <use href="assets/icons.svg#book" /></svg></span
+                    ><svg class="glyph" aria-hidden="true">
+                      <use href="assets/icons.svg#arrow" /></svg></span
+                  ><strong>Объяснить тему</strong><small>Разобрать сложную идею</small>
+                </button>
+                <button class="starter tone-1" data-prompt="Помоги написать скрипт на Python.">
+                  <span class="starter-top"
+                    ><span class="tile-icon"
+                      ><svg class="glyph" aria-hidden="true">
+                        <use href="assets/icons.svg#code" /></svg></span
+                    ><svg class="glyph" aria-hidden="true">
+                      <use href="assets/icons.svg#arrow" /></svg></span
+                  ><strong>Написать код</strong><small>Скрипты и отладка</small>
+                </button>
+                <button
+                  class="starter tone-2"
+                  data-prompt="Найди свежие исследования об искусственном интеллекте и сравни источники."
+                >
+                  <span class="starter-top"
+                    ><span class="tile-icon"
+                      ><svg class="glyph" aria-hidden="true">
+                        <use href="assets/icons.svg#globe" /></svg></span
+                    ><svg class="glyph" aria-hidden="true">
+                      <use href="assets/icons.svg#arrow" /></svg></span
+                  ><strong>Исследовать</strong><small>Найти и сравнить источники</small>
+                </button>
+                <button
+                  class="starter tone-3"
+                  data-prompt="Составь план изучения Python и сохрани его в PDF."
+                >
+                  <span class="starter-top"
+                    ><span class="tile-icon"
+                      ><svg class="glyph" aria-hidden="true">
+                        <use href="assets/icons.svg#file" /></svg></span
+                    ><svg class="glyph" aria-hidden="true">
+                      <use href="assets/icons.svg#arrow" /></svg></span
+                  ><strong>Создать файл</strong><small>Документы и таблицы</small>
+                </button>
+              </div>
+            </section>
+          </div>
+          <div id="messages" class="workspace"></div>
+        </section>
+        <div id="threadComposer" class="workspace"></div>
+        <div id="composeUnit">
+          <form id="composer">
+            <div id="attachments"></div>
+            <textarea
+              id="prompt"
+              rows="1"
+              placeholder="Спросите Axion о чём угодно…"
+              aria-label="Сообщение для Axion"
+            ></textarea>
+            <div class="composebar">
+              <button
+                type="button"
+                id="attach"
+                class="icon-button"
+                aria-label="Прикрепить файл"
+                title="Прикрепить файл"
+              >
+                <svg class="glyph" aria-hidden="true">
+                  <use href="assets/icons.svg#clip" />
+                </svg></button
+              ><input id="file" type="file" multiple hidden /><span class="vline"></span>
+              <label class="mode-control" title="Глубина рассуждения"
+                ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg
+                ><span>Мышление</span
+                ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#down" /></svg
+                ><select aria-label="Глубина рассуждения" id="thinking">
+                  <option value="off">Выкл.</option>
+                  <option value="light">Лёгкое</option>
+                  <option value="medium" selected>Среднее</option>
+                  <option value="high">Глубокое</option>
+                  <option value="xhigh">Максимальное</option>
+                </select></label
+              >
+              <label class="mode-control" title="Интернет-поиск"
+                ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#globe" /></svg
+                ><span>Поиск</span
+                ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#down" /></svg
+                ><select aria-label="Интернет-поиск" id="search">
+                  <option value="off">Выкл.</option>
+                  <option value="auto" selected>Авто</option>
+                  <option value="on">Вкл.</option>
+                  <option value="deep">Deep Research</option>
+                </select></label
+              >
+              <label class="mode-control profile-mode" title="Профиль интеллекта"
+                ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#bolt" /></svg
+                ><span>Adaptive</span
+                ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#down" /></svg
+                ><select id="composerProfile" aria-label="Профиль интеллекта">
+                  <option value="standard">Standard</option>
+                  <option value="enhanced">Enhanced</option>
+                  <option value="adaptive" selected>Adaptive</option>
+                </select></label
+              >
+              <button type="submit" id="send" class="send" title="Отправить" aria-label="Отправить">
+                <svg class="glyph" aria-hidden="true">
+                  <use href="assets/icons.svg#up" />
+                </svg></button
+              ><button type="button" id="stop" class="send" hidden aria-label="Остановить ответ">
+                <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#stop" /></svg>
+              </button>
+            </div>
+          </form>
+          <div id="foot" class="foot"></div>
+        </div>
+        <footer class="main-footer">
+          <span
+            ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg>
+            Intelligence Harness</span
+          ><span>Qwen4-35B-A3B <i>·</i> Strata</span>
+        </footer>
+      </main>
+    </div>
+    <dialog id="prefs" aria-labelledby="prefsTitle">
+      <div class="dialog-head">
+        <h2 id="prefsTitle">Настройки</h2>
+        <button type="button" class="icon-button" aria-label="Закрыть" title="Закрыть" data-close>
+          <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <div class="settings-grid">
+        <nav id="categories" aria-label="Категории настроек">
+          <button data-section="appearance">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#moon" /></svg
+            >Оформление</button
+          ><button data-section="intelligence">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg
+            >Интеллект</button
+          ><button data-section="research">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#globe" /></svg
+            >Поиск</button
+          ><button data-section="account">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#user" /></svg
+            >Аккаунт</button
+          ><button data-section="advanced">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#sliders" /></svg
+            >Система
+          </button>
+        </nav>
+        <div class="settings-content">
+          <section data-pane="appearance">
+            <h3>Оформление</h3>
+            <label class="field"
+              ><span>Тема</span
+              ><select id="theme">
+                <option value="dark" selected>Графит</option>
+                <option value="light">Светлая</option>
+                <option value="system">Системная</option>
+                <option value="amoled">AMOLED</option>
+              </select></label
+            >
+            <label class="field"
+              ><span>Размер текста</span
+              ><select id="font">
+                <option value="small">Мелкий</option>
+                <option value="normal" selected>Обычный</option>
+                <option value="large">Крупный</option>
+              </select></label
+            ><label class="field"
+              ><span>Плотность</span
+              ><select id="density">
+                <option value="normal" selected>Стандартная</option>
+                <option value="compact">Компактная</option>
+              </select></label
+            >
+            <label class="field"
+              ><span>Анимации интерфейса</span
+              ><select id="motion">
+                <option value="full" selected>Обычные</option>
+                <option value="soft">Минимальные</option>
+                <option value="none">Отключены</option>
+              </select></label
+            >
+            <label class="field"
+              ><span>Появление текста</span
+              ><select id="stream">
+                <option value="instant">Мгновенно</option>
+                <option value="smooth" selected>Плавно</option>
+                <option value="natural">Естественно</option>
+                <option value="slow">Медленно</option>
+              </select></label
+            >
+          </section>
+          <section data-pane="intelligence" hidden>
+            <h3>Интеллект</h3>
+            <label class="field"
+              ><span>Профиль</span
+              ><select id="profile">
+                <option value="standard">Standard</option>
+                <option value="enhanced">Enhanced</option>
+                <option value="adaptive" selected>Adaptive</option>
+              </select></label
+            ><label class="field"
+              ><span>Глубина рассуждения</span
+              ><select id="prefThinking">
+                <option value="off">Выкл.</option>
+                <option value="light">Лёгкое</option>
+                <option value="medium" selected>Среднее</option>
+                <option value="high">Глубокое</option>
+                <option value="xhigh">Максимальное</option>
+              </select></label
+            ><label class="field"
+              ><span>Лимит токенов ответа</span
+              ><input id="budget" type="number" min="64" max="131072" value="32000" /></label
+            ><label class="field"
+              ><span>Самопроверка</span><input type="checkbox" id="verify" checked
+            /></label>
+          </section>
+          <section data-pane="research" hidden>
+            <h3>Интернет-поиск</h3>
+            <label class="field"
+              ><span>Режим поиска</span
+              ><select id="prefSearch">
+                <option value="off">Выкл.</option>
+                <option value="auto" selected>Авто</option>
+                <option value="on">Вкл.</option>
+                <option value="deep">Deep Research</option>
+              </select></label
+            >
+            <p>
+              Доступные источники и число раундов определяет сервер. Ход исследования появится в
+              ответе.
+            </p>
+          </section>
+          <section data-pane="account" hidden>
+            <h3>Аккаунт</h3>
+            <div id="identity"></div>
+            <p id="syncState"></p>
+            <button id="login" class="primary">Войти через Google</button
+            ><button id="logout" hidden>Выйти</button>
+            <h4>История чатов</h4>
+            <div class="button-row">
+              <button id="import">Импорт JSON</button><button id="export">Экспорт JSON</button>
+            </div>
+            <input id="importFile" type="file" accept=".json,application/json" hidden />
+          </section>
+          <section data-pane="advanced" hidden>
+            <h3>Система</h3>
+            <div id="diagnostics"></div>
+            <button id="reconnect">Проверить соединение</button
+            ><label class="field"
+              ><span>Сократить движение</span><input id="reduce" type="checkbox" /></label
+            ><label class="field"
+              ><span>Сообщений за загрузку</span
+              ><select id="historyPage">
+                <option value="24">24</option>
+                <option value="48" selected>48</option>
+                <option value="96">96</option>
+              </select></label
+            ><label class="field"
+              ><span>Номера строк в коде</span><input id="numbers" type="checkbox"
+            /></label>
+          </section>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="accountMenu" aria-labelledby="accountMenuTitle">
+      <div class="dialog-head">
+        <h2 id="accountMenuTitle">Аккаунт</h2>
+        <button type="button" class="icon-button" data-close aria-label="Закрыть">
+          <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <div id="menuIdentity"></div>
+      <button id="menuProfile" class="menu-item">Профиль и синхронизация</button
+      ><button id="menuAuth" class="menu-item"></button>
+    </dialog>
+    <dialog id="finder" aria-labelledby="findTitle">
+      <div class="dialog-head">
+        <h2 id="findTitle">Поиск чатов</h2>
+        <button type="button" class="icon-button" aria-label="Закрыть" title="Закрыть" data-close>
+          <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <input
+        id="query"
+        type="search"
+        placeholder="Название или текст сообщения"
+        aria-label="Поиск по истории"
+      />
+      <div id="results"></div>
+    </dialog>
+    <dialog id="actionDialog" aria-labelledby="actionTitle">
+      <div class="dialog-head">
+        <h2 id="actionTitle"></h2>
+        <button type="button" class="icon-button" aria-label="Закрыть" title="Закрыть" data-close>
+          <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <div id="actionBody"></div>
+    </dialog>
+    <dialog id="preview" aria-labelledby="previewTitle">
+      <div class="dialog-head">
+        <h2 id="previewTitle">Предпросмотр</h2>
+        <button type="button" class="icon-button" aria-label="Закрыть" title="Закрыть" data-close>
+          <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <div id="previewBody"></div>
+    </dialog>
+    <noscript>Для работы чата включите JavaScript.</noscript>
+    <script src="config.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
