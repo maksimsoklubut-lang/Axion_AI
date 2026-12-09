@@ -110,12 +110,21 @@ function controls() {
   $('attach').disabled = blocked || !localReady();
   const cloudModels = chatTarget()?.models || [];
   const selector = $('cloudModel');
-  $('cloudModelControl').style.display = cloudModels.length > 1 ? '' : 'none';
-  selector.disabled = blocked || cloudModels.length < 2;
-  for (const opt of selector.options) {
-    opt.disabled = opt.value === 'auto' ? cloudModels.length < 2 : !cloudModels.includes(opt.value);
+  if (selector) {
+    $('cloudModelControl').style.display = cloudModels.length > 1 ? '' : 'none';
+    selector.disabled = blocked || cloudModels.length < 2;
+    for (const opt of selector.options) {
+      opt.disabled = opt.value === 'auto' ? cloudModels.length < 2 : !cloudModels.includes(opt.value);
+    }
+    if (selector.selectedOptions[0]?.disabled && cloudModels.length > 1) selector.value = cloudModels[0];
+    const label = $('cloudModelControl').querySelector('span');
+    const sync = () => { label.textContent = selector.selectedOptions[0]?.textContent || 'Модель'; };
+    selector.onchange = sync;
+    sync();
+    for (const id of ['thinking','search','composerProfile']) {
+      $(id).parentElement.style.display = cloudModels.length > 1 ? 'none' : '';
+    }
   }
-  if (selector.selectedOptions[0]?.disabled && cloudModels.length > 1) selector.value = cloudModels[0];
   $('prompt').readOnly = !!busy;
   $('login').disabled = blocked || !db;
   $('logout').disabled = blocked;
@@ -804,6 +813,7 @@ async function send(options = {}) {
       cloudConsentEpoch = epoch;
     }
   }
+  const cloudModel = target.provider === 'gemini' && target.models?.length > 1 ? $('cloudModel')?.value : undefined;
   const job = begin('generation');
   if (!job) return;
   job.target = target;
@@ -827,7 +837,7 @@ async function send(options = {}) {
     signal.throwIfAborted();
     const payload = {
       messages: requestMessages(c.messages, target),
-      ...(target.provider === 'gemini' && target.models?.length > 1 ? { cloud_model: $('cloudModel').value } : {}),
+      ...(cloudModel ? { cloud_model: cloudModel } : {}),
       chat_id: c.id,
       reasoning_effort: $('thinking').value,
       web_mode: $('search').value,
