@@ -1,3 +1,5 @@
+export const GUEST_GEMMA_IDS=['gemma-4-26b-a4b-it','gemma-4-31b-it'];
+export const isGuestGemma=id=>GUEST_GEMMA_IDS.includes(id);
 export const models = [
   {
     id: 'auto',
@@ -115,6 +117,7 @@ export function outputCap(id, target) {
   return id === 'glm-4.7-flash' ? 131072 : target?.nvidiaModels?.find(m=>m.id===id)?.max_tokens || target?.openrouterModels?.find(m=>m.id===id)?.max_tokens || target?.max_tokens || 131072;
 }
 export function canSelect(id, route) {
+  if(route?.guest)return isGuestGemma(id)&&route.models?.includes(id)===true;
   if (id === 'auto') return true;
   if (!route || excludedOpenRouterModel(id)) return false;
   return route.provider === 'gemini' ? !!route.models?.includes(id) : id === 'local';
