@@ -1,4 +1,4 @@
-import { modelName } from './workspace/registry.js?v=community-3-models';
+import { modelName } from './workspace/registry.js?v=adaptive-thinking-1';
 import { keySourceName, failureText, keyProvider } from './openrouter-status.js?v=3';
 import { el, preference } from './ui.js';
 import {
@@ -98,11 +98,12 @@ export async function generate({ service, target, payload, message, signal, host
     }
   }
   const sources = new Map();
-  let actualModel = '', actualKeySource = '';
+  let actualModel = '', actualKeySource = '', actualThinking = '';
   function receive(e) {
     if (done || !e || typeof e !== 'object') return;
     if ((e.type === 'start' || e.type === 'done') && typeof e.model === 'string')
       actualModel = e.model.slice(0, 100);
+    if(['start','done'].includes(e.type)&&['auto','off','on','minimal','low','medium','high','xhigh','max'].includes(e.thinking_mode))actualThinking=e.thinking_mode;
     if (
       ['delta', 'snapshot', 'done'].includes(e.type) &&
       !Number.isFinite(message.metrics.ttft) &&
@@ -165,6 +166,7 @@ export async function generate({ service, target, payload, message, signal, host
         for (const [field, value] of [
           ['input', e.input_tokens],
           ['output', e.tokens],
+          ['reasoning',e.reasoning_tokens],
           ['tps', e.tps],
         ])
           if (Number.isFinite(value)) message.metrics[field] = value;
@@ -176,7 +178,9 @@ export async function generate({ service, target, payload, message, signal, host
               ? 'Google AI · модель не указана'
               : 'Kaggle · модель не указана'),
           keyProvider(payload.cloud_model) ? (actualKeySource?keySourceName(actualKeySource)+' Key':'Источник ключа не подтверждён') : '',
+          actualThinking?'Thinking: '+actualThinking:'',
           Number.isFinite(e.tokens) ? e.tokens + ' ток.' : '',
+          Number.isFinite(e.reasoning_tokens)?e.reasoning_tokens+' ток. рассуждения':'',
           Number.isFinite(e.tps) ? e.tps.toFixed(1) + ' ток/с' : '',
           Number.isFinite(e.total_s) ? seconds(e.total_s * 1000) : '',
         ]

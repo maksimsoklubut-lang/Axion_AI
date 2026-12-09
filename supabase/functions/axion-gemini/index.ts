@@ -241,7 +241,36 @@ async function manageKey(req: Request, base: string, admin: string, owner: strin
     ...(google?{advanced_enabled:advancedGoogleEnabled()}:{}),
     community_enabled:managedEnabled(provider) && donorId(provider)===owner, community_pilot:managedEnabled(provider) && !!donorId(provider)});
 }
-type OrModel = {id:string; name:string; max_tokens:number; context:number; reasoning:boolean};
+const GOOGLE_LEVELS = {"gemini-3-flash-preview":["minimal","low","medium","high"],"gemini-3.6-flash":["minimal","low","medium","high"],"gemini-3.8-flash":["low","medium","high"],"gemini-4-hydrogen":["low","medium","high","xhigh"],"gemini-3.5-flash-lite":["minimal","low","medium","high"],"gemini-3.1-flash-lite":["minimal","low","medium","high"],"gemma-4-26b-a4b-it":["minimal","high"],"gemma-4-31b-it":["minimal","high"]};
+const OR_EFFORTS = ['none','minimal','low','medium','high','xhigh','max'];
+function googleThinking(model: string, effort: unknown) {
+  const levels = (GOOGLE_LEVELS as Record<string,string[]>)[model];
+  if (!levels) return null;
+  let mode = typeof effort === 'string' ? effort : 'auto';
+  if(mode==='light')mode='low';
+  if(mode==='off')mode=model.startsWith('gemma-')?'minimal':'auto';
+  if(mode==='on' && model.startsWith('gemma-'))mode='high';
+  if(mode==='auto')return null;
+  if(!levels.includes(mode))return null;
+  return {thinkingLevel:mode.toUpperCase(),includeThoughts:!(model.startsWith('gemma-')&&mode==='minimal')};
+}
+function orReasoningModes(m: any): string[] {
+  const info=m.reasoning;
+  if(info && typeof info==='object') {
+    const modes=info.supported_efforts===null?OR_EFFORTS:Array.isArray(info.supported_efforts)?OR_EFFORTS.filter(e=>info.supported_efforts.includes(e)):[];
+    return ['auto',...modes.filter(e=>e!=='none'||info.mandatory!==true).map(e=>e==='none'?'off':e),...(info.mandatory===false&&!modes.includes('none')?['off']:[])];
+  }
+  // Old catalog: advertised reasoning alone does not establish exact effort or disable support.
+  return Array.isArray(m.supported_parameters)&&m.supported_parameters.includes('reasoning')?['auto','on']:['auto'];
+}
+function orThinking(modes: string[],effort: unknown) {
+  const mode=typeof effort==='string'?effort:'auto';
+  if(mode==='auto'||!modes.includes(mode))return null;
+  if(mode==='on')return {enabled:true};
+  if(mode==='off')return {effort:'none'};
+  return {effort:mode};
+}
+type OrModel = {id:string; name:string; max_tokens:number; context:number; reasoning:boolean; thinking_modes:string[]};
 let orCache: {until:number; models:OrModel[]} | null = null;
 function zeroPrice(x: unknown) {
   return (typeof x==='string' && x.trim()!=='' || typeof x==='number') && Number(x)===0;
@@ -263,7 +292,7 @@ async function freeCatalog(): Promise<OrModel[]> {
     const completion = Math.floor(Number(m.top_provider?.max_completion_tokens));
     const max = Math.min(131072, context, completion>0 ? completion : 4096);
     result.push({id:'or:'+m.id,name:String(m.name || m.id).slice(0,120),max_tokens:max,context,
-      reasoning:Array.isArray(m.supported_parameters) && m.supported_parameters.includes('reasoning')});
+      reasoning:orReasoningModes(m).length>1,thinking_modes:orReasoningModes(m)});
   }
   orCache={until:Date.now()+60000,models:result};
   return result;
@@ -319,7 +348,7 @@ Deno.serve(async (req) => {
       } catch {googleSources=['server'];}
       let advancedReady=false;
       try {advancedReady=(!googleEnabled() || googleManaged) && await advancedAllowed(base,admin,user.id,googleSources[0]||null);} catch {}
-      return json({available:true,google_advanced:advancedReady,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>(!m.startsWith('glm-')||zaiEnabled) && (!advancedGoogleModels.has(m)||advancedReady)),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:10});
+      return json({available:true,google_advanced:advancedReady,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>(!m.startsWith('glm-')||zaiEnabled) && (!advancedGoogleModels.has(m)||advancedReady)),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:11,google_thinking_levels:GOOGLE_LEVELS});
     }
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
@@ -390,6 +419,11 @@ Deno.serve(async (req) => {
       googleKey=await takeKey(base,admin,user.id,googleSource,'google',isAdvanced);
       if(!googleKey)return json({error:'key_source_changed'},409);
     }
+    const requestedThinking=payload.reasoning_effort;
+    const googleConfig=isGoogle?googleThinking(model,requestedThinking):null;
+    const orConfig=isOr?orThinking(orModel!.thinking_modes,requestedThinking):null;
+    const glmOn=payload.cloud_model==='glm-4.7-flash-thinking'||['on','light','low','medium','high','xhigh'].includes(requestedThinking);
+    const thinkingMode=isGoogle?(googleConfig?.thinkingLevel.toLowerCase()||'auto'):isOr?(orConfig?.effort==='none'?'off':orConfig?.effort||('enabled' in (orConfig||{})?'on':'auto')):isZai?(glmOn?'on':'off'):'auto';
     const cap = isOr ? Math.min(orModel!.max_tokens,orModel!.context-estimate) : isZai ? 131072 : 4096;
     const max = Math.min(cap, Math.max(64, Number(payload.max_new_tokens) || cap));
     const contents = input.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
@@ -404,7 +438,7 @@ Deno.serve(async (req) => {
           method:'POST',headers:{Authorization:'Bearer '+orKey,'Content-Type':'application/json','HTTP-Referer':origin,'X-Title':'Axion AI'},
           body:JSON.stringify({model:orModel!.id.slice(3),stream:true,max_tokens:Math.floor(max),
             provider:{max_price:{prompt:0,completion:0,request:0},data_collection:'deny',zdr:true,allow_fallbacks:false},
-            ...(orModel!.reasoning && payload.reasoning_effort!=='off' ? {reasoning:{effort:'medium'}} : {}),
+            ...(orConfig ? {reasoning:orConfig} : {}),
             messages:[{role:'system',content:'You are an AI assistant in Axion. Answer in the user language. Do not claim access to local files, tools or live web search.'},...input.map(m=>({role:m.role,content:m.content}))]}),
           signal:abort.signal,redirect:'error',
         });
@@ -412,7 +446,7 @@ Deno.serve(async (req) => {
         upstream = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
           method: 'POST', headers: { Authorization: 'Bearer ' + zaiKey, 'Content-Type': 'application/json' },
           body: JSON.stringify({ model: 'glm-4.7-flash', stream: true, max_tokens: Math.floor(max),
-            thinking: { type: payload.cloud_model === 'glm-4.7-flash-thinking' || ['light', 'medium', 'high', 'xhigh'].includes(payload.reasoning_effort) ? 'enabled' : 'disabled' },
+            thinking: { type: glmOn ? 'enabled' : 'disabled' },
             messages: [{ role: 'system', content: 'You are GLM-4.7-Flash in Axion. Answer in the user language. Do not claim access to local files, tools or live web search.' }, ...input.map(m => ({ role: m.role, content: m.content }))],
           }), signal: abort.signal, redirect: 'error',
         });
@@ -421,7 +455,7 @@ Deno.serve(async (req) => {
         headers: { 'x-goog-api-key': googleKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: 'You are ' + models[model as Model] + ', a cloud model in Axion. Answer in the user language. Be clear about limitations; do not claim access to local files, tools or live web search.' }] },
-          contents, generationConfig: { maxOutputTokens: Math.floor(max), candidateCount: 1 }
+          contents, generationConfig: { maxOutputTokens: Math.floor(max), candidateCount: 1, ...(googleConfig?{thinkingConfig:googleConfig}:{}) }
         }),
         signal: abort.signal,
       });
@@ -441,7 +475,7 @@ Deno.serve(async (req) => {
     const reader = upstream.body.getReader(), enc = new TextEncoder(), dec = new TextDecoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        let content = '', reason = '', remainder = '', finish = '', tokens = 0;
+        let content = '', reason = '', remainder = '', finish = '', tokens: number | undefined, inputTokens: number | undefined, thoughtTokens: number | undefined;
         let streamFailure: ReturnType<typeof orFailure> | ReturnType<typeof googleFailure> | null = null;
         const emit = (event: unknown) => controller.enqueue(enc.encode(JSON.stringify(event) + '\n'));
         function parse(block: string) {
@@ -471,20 +505,29 @@ Deno.serve(async (req) => {
             }
             if (c?.finish_reason) finish = c.finish_reason;
             if (Number.isFinite(e.usage?.completion_tokens)) tokens = e.usage.completion_tokens;
+            if (Number.isFinite(e.usage?.prompt_tokens)) inputTokens=e.usage.prompt_tokens;
+            if (Number.isFinite(e.usage?.completion_tokens_details?.reasoning_tokens)) thoughtTokens=e.usage.completion_tokens_details.reasoning_tokens;
             return;
           }
           const c = e.candidates?.[0];
           for (const part of c?.content?.parts || []) {
-            if (part.thought || typeof part.text !== 'string') continue;
+            if (typeof part.text !== 'string') continue;
+            if(part.thought===true) {
+              reason+=part.text;
+              if(reason.length>8000000)throw Error('size');
+              emit({type:'delta',reason:part.text});continue;
+            }
             content += part.text;
             if (content.length > 1000000) throw Error('size');
             emit({ type: 'delta', content: part.text });
           }
           if (c?.finishReason) finish = c.finishReason;
           if (Number.isFinite(e.usageMetadata?.candidatesTokenCount)) tokens = e.usageMetadata.candidatesTokenCount;
+          if (Number.isFinite(e.usageMetadata?.promptTokenCount)) inputTokens=e.usageMetadata.promptTokenCount;
+          if (Number.isFinite(e.usageMetadata?.thoughtsTokenCount)) thoughtTokens=e.usageMetadata.thoughtsTokenCount;
         }
         try {
-          emit({ type: 'start', model, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
+          emit({ type: 'start', model, thinking_mode:thinkingMode, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -496,7 +539,7 @@ Deno.serve(async (req) => {
           }
           parse(remainder + dec.decode());
           if (!content || !finish) throw Error('empty_or_interrupted');
-          emit({ type: 'done', content, reason, tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
+          emit({ type: 'done', content, reason, tokens, input_tokens:inputTokens, reasoning_tokens:thoughtTokens, thinking_mode:thinkingMode, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
           controller.close();
         } catch { try { emit({ type: 'error', ...(streamFailure || {}) }); controller.close(); } catch { /* disconnected */ } }
         finally { clearTimeout(timer); await reader.cancel().catch(() => {}); }
