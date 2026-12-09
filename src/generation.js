@@ -100,6 +100,8 @@ export async function generate({ service, target, payload, message, signal, host
     'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite',
     'gemma-4-26b-a4b-it': 'Gemma 4 26B-A4B',
     'gemma-4-31b-it': 'Gemma 4 31B',
+    'glm-4.7-flash': 'GLM-4.7-Flash Instant',
+    'glm-4.7-flash-thinking': 'GLM-4.7-Flash Thinking',
   };
   let cloudName = 'Gemini 3.5 Flash-Lite';
   function receive(e) {

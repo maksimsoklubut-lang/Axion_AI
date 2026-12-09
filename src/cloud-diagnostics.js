@@ -54,7 +54,7 @@ async function run() {
       if (result?.available === true && response.ok) {
         log('Облако: доступно');
         log('Router version: '+(Number.isInteger(result.router_version)?result.router_version:'legacy'));
-        const allowed = ['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemma-4-26b-a4b-it','gemma-4-31b-it'];
+        const allowed = ['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemma-4-26b-a4b-it','gemma-4-31b-it','glm-4.7-flash','glm-4.7-flash-thinking'];
         const models = Array.isArray(result.models) ? allowed.filter(id=>result.models.includes(id)) : allowed.filter(id=>id===result.model);
         log('Модели: '+(models.join(', ')||'не указаны'));
       } else {
