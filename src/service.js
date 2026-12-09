@@ -1,5 +1,6 @@
-import {cloudIds} from './workspace/registry.js?v=community-1';
+import {cloudIds} from './workspace/registry.js?v=community-2';
 import { lease, sameTarget } from './data.js';
+import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName} from './openrouter-status.js?v=2';
 const CLOUD_PATH = '/functions/v1/smart-worker';
 const labels = {
   connecting: 'Подключение',
@@ -101,6 +102,7 @@ export class Backend {
       target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : known.filter(id => id === info.model);
       target.openrouterModels = (Array.isArray(info.openrouter_models) ? info.openrouter_models : []).filter(m=>m && typeof m.id==='string' && /^or:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(m.id) && info.models?.includes(m.id) && typeof m.name==='string' && Number.isInteger(m.max_tokens) && m.max_tokens>0 && m.max_tokens<=131072);
       target.openrouterSource = ['personal','community','server'].includes(info.openrouter_source) ? info.openrouter_source : null;
+      target.openrouterSources = Array.isArray(info.openrouter_sources) ? [...new Set(info.openrouter_sources.filter(keySourceName))] : target.openrouterSource ? [target.openrouterSource] : [];
       if (target.openrouterSource) target.models.push(...target.openrouterModels.map(m=>m.id));
       target.legacyGlmThinking = Array.isArray(info.models) && info.models.includes('glm-4.7-flash-thinking') && !(info.router_version >= 6);
       if (target.modelSelection && !target.models.length) {failure='Облачный сервер не объявил поддерживаемые модели.';throw Error();}
@@ -134,8 +136,29 @@ export class Backend {
     const result=await response.json().catch(()=>({}));
     if (!response.ok || !Object.hasOwn(result,'key')) throw Error(result.error==='invalid_key' || result.error==='key_validation_failed'?'Ключ не подтверждён OpenRouter.':'Community Keys недоступен (HTTP '+response.status+').');
     if (!valid()) throw Error('Аккаунт изменился.');
-    if (action) {this.cloud=null;void this.refreshCloud(true);}
+    if (action) {this.orFailures=[];this.cloud=null;void this.refreshCloud(true);}
     return result;
+  }
+  openrouterFailure(model, target=this.cloudLive()) {
+    const context=this.account();
+    const matching=(this.orFailures || []).filter(f=>f.owner===context.owner && f.epoch===context.epoch && appliesToFailure(f,model,target?.openrouterSource));
+    return matching.find(f=>activeBackoff(f,model,target?.openrouterSource)) || matching[0] || null;
+  }
+  openrouterBackoff(model,target=this.cloudLive()) {
+    const f=this.openrouterFailure(model,target);
+    return activeBackoff(f,model,target?.openrouterSource) ? f : null;
+  }
+  recordOpenrouterFailure(status,data,model,target) {
+    const context=this.account();
+    const f=parseOpenRouterFailure(status,data,model,target?.openrouterSource);
+    if(!f || !context.owner)return null;
+    const old=(this.orFailures||[]).filter(x=>x.owner===context.owner && x.epoch===context.epoch && !(x.source===f.source && x.model===f.model));
+    this.orFailures=[{...f,owner:context.owner,epoch:context.epoch},...old].slice(0,40);
+    return f;
+  }
+  clearOpenrouterFailure(model,target) {
+    const context=this.account();
+    this.orFailures=(this.orFailures||[]).filter(f=>!(f.owner===context.owner && f.epoch===context.epoch && appliesToFailure(f,model,target?.openrouterSource)));
   }
   async cloudApi(path, options, target) {
     const context = this.account();
@@ -151,6 +174,10 @@ export class Backend {
     if (error || !valid() || data.session?.user.id !== context.owner) throw Error('Войдите снова.');
     if (!available()) throw Error('Облачный маршрут изменился. Выберите доступную модель.');
     options.signal?.throwIfAborted();
+    let requestedModel='';
+    try {requestedModel=JSON.parse(options.body || '{}').cloud_model || '';} catch {}
+    const backoff=this.openrouterBackoff?.(requestedModel,target);
+    if(backoff)throw Error(failureText(backoff));
     const response = await fetch(target.base, {
       ...options, headers: {
         Authorization: 'Bearer ' + data.session.access_token,
@@ -160,6 +187,9 @@ export class Backend {
     if (!valid()) { await response.body?.cancel(); throw Error('Аккаунт изменился.'); }
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
+      const f=this.recordOpenrouterFailure?.(response.status,result,requestedModel,target);
+      if(f)throw Error(failureText(f));
+      if(result.error==='key_source_changed')void this.refreshCloud(true);
       throw Error(result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
         result.error === 'model_context_limit' ? 'Контекст слишком длинный для выбранной модели. Сократите историю.' :

@@ -1,5 +1,6 @@
 import { $, el, icon } from '../ui.js';
-import { explorerModels, canSelect } from './registry.js?v=community-1';
+import { explorerModels, canSelect } from './registry.js?v=community-2';
+import {keySourceName,failureText,activeBackoff} from '../openrouter-status.js?v=2';
 import { row, readScoped, saveScoped } from './components.js';
 export function showExplorer(api) {
   const d = $('explorer'),
@@ -23,14 +24,16 @@ export function showExplorer(api) {
       if (group !== m.group) {
         group = m.group;
         list.append(el('h3', 'ws-kicker', group));
+        if(group==='OpenRouter · Free')list.append(el('p','', 'Источник: '+(keySourceName(route?.openrouterSource)||'не подтверждён')+' · доступные по настройкам: '+(route?.openrouterSources||[]).map(keySourceName).filter(Boolean).join(', ')+' · квота проверяется при запросе.'));
       }
       const enabled = canSelect(m.id, route),
         line = el('div', 'explorer-row');
-      const detail =
+      const failure=m.id.startsWith('or:')?api.openrouterFailure?.(m.id,route):null;
+      const detail = activeBackoff(failure,m.id,route?.openrouterSource) ? 'Пауза' :
         m.id === 'auto' ? 'Автоматический выбор' : enabled ? 'Доступна' : 'Нет подключения';
       const usage = records.filter((r) => r.status === 'done' && r.model === m.id).length;
       const description =
-        m.description +
+        m.description + (failure ? ' · '+failureText(failure) : '') +
         (m.id === 'local' && route?.vision ? ' Vision доступен.' : '') +
         (usage ? ' · Ответов на устройстве: ' + usage : '');
       const b = row(m.name, description, m.icon, () => {
