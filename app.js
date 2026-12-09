@@ -15,7 +15,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=cloud-diagnostics-1';
+import { Backend } from './src/service.js?v=cloud-route-2';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
