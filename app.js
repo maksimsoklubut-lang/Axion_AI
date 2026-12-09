@@ -1,5 +1,6 @@
-import { mountWorkspace } from './src/workspace/workspace.js?v=community-1';
-import { canSelect, cloudRequestModel, outputCap, supportsThinking } from './src/workspace/registry.js?v=community-1';
+import { mountWorkspace } from './src/workspace/workspace.js?v=community-2';
+import { keySourceName, failureText } from './src/openrouter-status.js?v=2';
+import { canSelect, cloudRequestModel, outputCap, supportsThinking } from './src/workspace/registry.js?v=community-2';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -18,7 +19,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=community-1';
+import { Backend } from './src/service.js?v=community-2';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -100,6 +101,16 @@ function advisory() {
         : !live()
           ? 'Сервер недоступен · история доступна'
           : 'Проверяйте важную информацию';
+  const route=routeTarget();
+  if(owner() && !conflict && selectedModel.startsWith('or:') && route?.openrouterSource && chatTarget()) {
+    const failure=service?.openrouterFailure?.(selectedModel,route);
+    foot.textContent='OpenRouter · '+keySourceName(route.openrouterSource)+' Key · '+(failure?failureText(failure):'Квота не проверена');
+    if(failure){
+      const choose=button('Другая модель',null,'text-link');
+      choose.textContent='Другая модель';choose.onclick=()=>$('composerModel').click();
+      foot.append(' ',choose);
+    }
+  }
   if (owner() && !conflict && routeTarget() && !chatTarget()) {
     foot.textContent = 'Выбранная модель недоступна на текущем сервере.';
     const choose = button('Выбрать модель', null, 'text-link');
@@ -243,7 +254,7 @@ function updateServer(moved = false) {
       el(
         'p',
         '',
-        'Kaggle выключен. Облачные модели Google и Z.ai (если подключён) · только текст, без веб-поиска и файлов.',
+        'Kaggle выключен. Облачные модели Google, Z.ai и OpenRouter (если подключены) · только текст, без веб-поиска и файлов.',
       ),
     );
   else if (!target && service?.cloudDiagnostic?.())
@@ -885,6 +896,8 @@ async function send(options = {}) {
         : selectedModel
       : undefined;
   const isOr = cloudModel?.startsWith('or:');
+  const backoff=isOr?service?.openrouterBackoff?.(cloudModel,target):null;
+  if(backoff){notify(failureText(backoff));advisory();return;}
   if (isOr && (!target.openrouterSource || !window.confirm('Текст и история передаются OpenRouter и выбранному провайдеру. Источник ключа: '+({personal:'личный',community:'общественный',server:'серверный'}[target.openrouterSource] || 'неизвестный')+'. Владелец ключа может видеть статистику; настройки аккаунта провайдера могут влиять на конфиденциальность. Продолжить?'))) return;
   const reasoningEffort = $('thinking').value;
   const routedModel = cloudRequestModel(cloudModel, target, reasoningEffort);
@@ -909,7 +922,7 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=community-1'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=community-2'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
@@ -973,6 +986,7 @@ async function send(options = {}) {
         if (openActivity) finalBox.querySelector('.panel-summary')?.click();
       }
       finish(job);
+      advisory();
       renderHistory();
       updateAccount();
       if (following) goBottom();
@@ -1164,6 +1178,7 @@ workspace = mountWorkspace({
   route: routeTarget,
   local: live,
   community: (action,values) => service.community(action,values,accountLife.signal),
+  openrouterFailure:(model,route)=>service?.openrouterFailure?.(model,route),
   localState: () => service?.label || 'Подключение',
   model: () => selectedModel,
   choose(id) {

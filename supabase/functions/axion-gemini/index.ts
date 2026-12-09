@@ -86,12 +86,59 @@ async function keyMeta(base: string, admin: string, owner: string) {
   const rows = await database(base, admin, keyTable+'?owner=eq.'+encodeURIComponent(owner)+'&select='+metaFields);
   return rows[0] || null;
 }
-async function availableSource(base: string, admin: string, owner: string): Promise<KeySource | null> {
+async function sourceOptions(base: string, admin: string, owner: string): Promise<KeySource[]> {
+  const sources: KeySource[] = [];
   const own = await keyMeta(base, admin, owner);
-  if (own && ['personal','shared'].includes(own.mode)) return 'personal';
+  if (own && ['personal','shared'].includes(own.mode)) sources.push('personal');
   const donor = donorId();
-  if (donor && donor !== owner && (await keyMeta(base, admin, donor))?.mode === 'shared') return 'community';
-  return env('OPENROUTER_API_KEY') ? 'server' : null;
+  if (donor && donor !== owner && (await keyMeta(base, admin, donor))?.mode === 'shared') sources.push('community');
+  if (env('OPENROUTER_API_KEY')) sources.push('server');
+  return sources;
+}
+async function availableSource(base: string, admin: string, owner: string): Promise<KeySource | null> {
+  return (await sourceOptions(base, admin, owner))[0] || null;
+}
+// Only allow-listed metadata is returned, never upstream messages, keys or provider raw payloads.
+const limitSources = new Set([
+  'openrouter_free_tier_per_minute','openrouter_free_tier_per_day','openrouter_free_tier_daily',
+  'openrouter_key_limit','openrouter_credits','openrouter_in_flight_budget',
+  'upstream_provider_shared_pool','upstream_provider_account','upstream_provider_rate_limit',
+]);
+function retryInfo(headers: Headers | null, now = Date.now()) {
+  const value = headers?.get('Retry-After')?.trim() || '';
+  const reset = headers?.get('X-RateLimit-Reset')?.trim() || '';
+  const retry = value ? /^\d+(?:\.\d+)?$/.test(value) ? now+Number(value)*1000 : Date.parse(value) : NaN;
+  const raw = /^\d+$/.test(reset) ? Number(reset) : NaN;
+  const resetAt = raw < 1e12 ? raw*1000 : raw;
+  const candidates = [retry,resetAt].filter(n=>Number.isFinite(n) && n>now && n<=now+7*86400000);
+  return candidates.length ? Math.max(...candidates) : null;
+}
+function orFailure(status: number, error: any, headers: Headers | null, source: KeySource | null) {
+  const candidate = error?.metadata?.limit_source;
+  const limit_source = typeof candidate === 'string' && limitSources.has(candidate) ? candidate : null;
+  const kind = limit_source?.startsWith('openrouter_free_tier_') ? 'account_rate' :
+    limit_source?.startsWith('upstream_provider_') ? 'provider_rate' :
+    ['openrouter_key_limit','openrouter_credits','openrouter_in_flight_budget'].includes(limit_source || '') ? 'budget' :
+    status === 429 ? 'rate_unknown' : status === 402 ? 'budget' :
+    status === 401 || status === 403 ? 'access' : 'unavailable';
+  const retry_at = [429,402,503].includes(status) ? retryInfo(headers) : null;
+  return {error:'openrouter_error',upstream_status:status,kind,limit_source,retry_at,key_source:source};
+}
+async function boundedError(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  try {
+    let n=0, raw='';
+    const decoder=new TextDecoder();
+    while (true) {
+      const {done,value}=await reader.read();
+      if(done)break;
+      n+=value.length;
+      if(n>32768)return null;
+      raw+=decoder.decode(value,{stream:true});
+    }
+    return JSON.parse(raw+decoder.decode())?.error || null;
+  } catch {return null;} finally {await reader.cancel().catch(()=>{});}
 }
 async function takeKey(base: string, admin: string, owner: string, source: KeySource) {
   if (source === 'server') return env('OPENROUTER_API_KEY');
@@ -128,7 +175,9 @@ async function manageKey(req: Request, base: string, admin: string, owner: strin
         'resolution=merge-duplicates,return=minimal');
     } else return json({error:'invalid_action'},400);
   }
+  const sources=orEnabled() ? await sourceOptions(base,admin,owner) : [];
   return json({key:await keyMeta(base,admin,owner), enabled:orEnabled(),
+    openrouter_sources:sources,openrouter_source:sources[0] || null,
     community_enabled:orEnabled() && donorId()===owner, community_pilot:orEnabled() && !!donorId()});
 }
 type OrModel = {id:string; name:string; max_tokens:number; context:number; reasoning:boolean};
@@ -192,12 +241,12 @@ Deno.serve(async (req) => {
       return json({ error: 'not_allowed' }, 403);
     if (management) return await manageKey(req,base,admin,user.id);
     if (req.method === 'GET') {
-      let source: KeySource | null = null, catalog: OrModel[] = [];
+      let sources: KeySource[] = [], catalog: OrModel[] = [];
       if (orEnabled()) try {
-        source = await availableSource(base,admin,user.id);
-        if (source) catalog = await freeCatalog();
-      } catch { source=null; }
-      return json({available:true,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>!m.startsWith('glm-')||zaiEnabled),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:source,router_version:7});
+        sources = await sourceOptions(base,admin,user.id);
+        if (sources.length) catalog = await freeCatalog();
+      } catch { sources=[]; }
+      return json({available:true,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>!m.startsWith('glm-')||zaiEnabled),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:8});
     }
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
@@ -217,7 +266,7 @@ Deno.serve(async (req) => {
     // Conservative UTF-8 byte budget plus per-turn/system overhead. Not an exact tokenizer.
     const estimate = input.reduce((n, m) => n + new TextEncoder().encode(m.content).length + 64, 512);
     const isOr = typeof payload.cloud_model==='string' && payload.cloud_model.startsWith('or:');
-    let orModel: OrModel | undefined, orKey = '';
+    let orModel: OrModel | undefined, orKey = '', orSource: KeySource | null = null;
     if (isOr) {
       if (!orEnabled() || payload.openrouter_consent!==true) return json({error:'openrouter_disabled_or_consent'},403);
       orModel=(await freeCatalog()).find(m=>m.id===payload.cloud_model);
@@ -225,6 +274,7 @@ Deno.serve(async (req) => {
       if (estimate+64>=orModel.context) return json({error:'model_context_limit'},400);
       const source=await availableSource(base,admin,user.id);
       if (!source || source!==payload.openrouter_source) return json({error:'key_source_changed'},409);
+      orSource=source;
       orKey=await takeKey(base,admin,user.id,source);
       if (!orKey) return json({error:'key_source_changed'},409);
     }
@@ -287,20 +337,33 @@ Deno.serve(async (req) => {
       });
     } catch { clearTimeout(timer); return json({ error: 'upstream_unavailable' }, 502); }
     if (!upstream.ok || !upstream.body) {
+      if (isOr) {
+        try {
+          const info=orFailure(upstream.status,await boundedError(upstream),upstream.headers,orSource);
+          const status=[401,402,403,429,503].includes(upstream.status) ? upstream.status : 502;
+          return json(info,status);
+        } finally {clearTimeout(timer);}
+      }
       clearTimeout(timer); await upstream.body?.cancel().catch(() => {});
-     
-      return json({ error: isOr ? 'openrouter_error' : isZai ? 'zai_error' : 'gemini_error' }, upstream.status === 429 || upstream.status === 402 ? upstream.status : 502);
+      return json({ error: isZai ? 'zai_error' : 'gemini_error' }, upstream.status === 429 || upstream.status === 402 ? upstream.status : 502);
     }
     const reader = upstream.body.getReader(), enc = new TextEncoder(), dec = new TextDecoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         let content = '', reason = '', remainder = '', finish = '', tokens = 0;
+        let streamFailure: ReturnType<typeof orFailure> | null = null;
         const emit = (event: unknown) => controller.enqueue(enc.encode(JSON.stringify(event) + '\n'));
         function parse(block: string) {
           const data = block.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n');
           if (!data || data === '[DONE]') return;
           const e = JSON.parse(data);
-          if (e.error) throw Error('upstream');
+          if (e.error) {
+            if (isOr) {
+              const code=Number(e.error.code);
+              streamFailure=orFailure([401,402,403,429,503].includes(code)?code:502,e.error,upstream.headers,orSource);
+            }
+            throw Error('upstream');
+          }
           if (isZai || isOr) {
             const c = e.choices?.[0], d = c?.delta;
             const thought = d?.reasoning_content ?? d?.reasoning;
@@ -329,7 +392,7 @@ Deno.serve(async (req) => {
           if (Number.isFinite(e.usageMetadata?.candidatesTokenCount)) tokens = e.usageMetadata.candidatesTokenCount;
         }
         try {
-          emit({ type: 'start', model });
+          emit({ type: 'start', model, ...(isOr ? {key_source:orSource} : {}) });
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -341,9 +404,9 @@ Deno.serve(async (req) => {
           }
           parse(remainder + dec.decode());
           if (!content || !finish) throw Error('empty_or_interrupted');
-          emit({ type: 'done', content, reason, tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model });
+          emit({ type: 'done', content, reason, tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model, ...(isOr ? {key_source:orSource} : {}) });
           controller.close();
-        } catch { try { emit({ type: 'error' }); controller.close(); } catch { /* disconnected */ } }
+        } catch { try { emit({ type: 'error', ...(streamFailure || {}) }); controller.close(); } catch { /* disconnected */ } }
         finally { clearTimeout(timer); await reader.cancel().catch(() => {}); }
       },
       async cancel() { clearTimeout(timer); abort.abort(); await reader.cancel().catch(() => {}); }

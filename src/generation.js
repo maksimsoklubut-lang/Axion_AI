@@ -1,4 +1,5 @@
-import { modelName } from './workspace/registry.js?v=community-1';
+import { modelName } from './workspace/registry.js?v=community-2';
+import { keySourceName, failureText } from './openrouter-status.js?v=2';
 import { el, preference } from './ui.js';
 import {
   author,
@@ -97,7 +98,7 @@ export async function generate({ service, target, payload, message, signal, host
     }
   }
   const sources = new Map();
-  let actualModel = '';
+  let actualModel = '', actualKeySource = '';
   function receive(e) {
     if (done || !e || typeof e !== 'object') return;
     if ((e.type === 'start' || e.type === 'done') && typeof e.model === 'string')
@@ -109,9 +110,15 @@ export async function generate({ service, target, payload, message, signal, host
       e.content
     )
       message.metrics.ttft = elapsed();
-    if (e.type === 'error') throw Error('Сервер сообщил об ошибке генерации.');
+    if ((e.type==='start'||e.type==='done') && payload.cloud_model?.startsWith('or:') && keySourceName(e.key_source)) {
+      actualKeySource=e.key_source;
+    }
+    if (e.type === 'error') {
+      const f=e.error==='openrouter_error'?service.recordOpenrouterFailure?.(e.upstream_status,e,payload.cloud_model,target):null;
+      throw Error(f?failureText(f):'Сервер сообщил об ошибке генерации.');
+    }
     if (e.type === 'start') {
-      record('Подготовка контекста', modelName(actualModel, target) || actualModel);
+      record('Подготовка контекста', [modelName(actualModel, target) || actualModel,actualKeySource?keySourceName(actualKeySource)+' Key':''].filter(Boolean).join(' · '));
       return;
     }
     for (const s of cleanSources(e.sources)) sources.set(s.url, s);
@@ -161,12 +168,14 @@ export async function generate({ service, target, payload, message, signal, host
           ['tps', e.tps],
         ])
           if (Number.isFinite(value)) message.metrics[field] = value;
+        if(payload.cloud_model?.startsWith('or:'))service.clearOpenrouterFailure?.(payload.cloud_model,target);
         message.meta = [
           modelName(actualModel, target) ||
             actualModel ||
             (target.provider === 'gemini'
               ? 'Google AI · модель не указана'
               : 'Kaggle · модель не указана'),
+          payload.cloud_model?.startsWith('or:') ? (actualKeySource?keySourceName(actualKeySource)+' Key':'Источник ключа не подтверждён') : '',
           Number.isFinite(e.tokens) ? e.tokens + ' ток.' : '',
           Number.isFinite(e.tps) ? e.tps.toFixed(1) + ' ток/с' : '',
           Number.isFinite(e.total_s) ? seconds(e.total_s * 1000) : '',
@@ -212,6 +221,7 @@ export async function generate({ service, target, payload, message, signal, host
     if (!done) throw Error('Соединение прервалось до завершения ответа.');
   } catch (e) {
     message.incomplete = true;
+    if(actualKeySource)message.meta=[modelName(actualModel,target)||actualModel,keySourceName(actualKeySource)+' Key'].filter(Boolean).join(' · ');
     record(signal.aborted && signal.reason !== 'server' ? 'Остановлено' : 'Ошибка');
     throw e;
   } finally {
