@@ -1,4 +1,4 @@
-import { modelName } from './workspace/registry.js?v=adaptive-thinking-1';
+import { modelName } from './workspace/registry.js?v=adaptive-thinking-2';
 import { keySourceName, failureText, keyProvider } from './openrouter-status.js?v=3';
 import { el, preference } from './ui.js';
 import {

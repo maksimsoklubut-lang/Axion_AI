@@ -1,6 +1,6 @@
-import { mountWorkspace } from './src/workspace/workspace.js?v=adaptive-thinking-1';
+import { mountWorkspace } from './src/workspace/workspace.js?v=adaptive-thinking-2';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=3';
-import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=adaptive-thinking-1';
+import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=adaptive-thinking-2';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -19,7 +19,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=adaptive-thinking-1';
+import { Backend } from './src/service.js?v=adaptive-thinking-2';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -934,7 +934,7 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=adaptive-thinking-1'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=adaptive-thinking-2'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {

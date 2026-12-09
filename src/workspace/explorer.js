@@ -1,5 +1,5 @@
 import { $, el, icon } from '../ui.js';
-import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=adaptive-thinking-1';
+import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=adaptive-thinking-2';
 import {keySourceName,failureText,activeBackoff,keyProvider,routeKeySource} from '../openrouter-status.js?v=3';
 import { row, readScoped, saveScoped } from './components.js';
 export function showExplorer(api) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canSelect, cloudIds, modelName, models, cloudRequestModel, outputCap, explorerModels, supportsThinking, advancedGoogleIds, isAdvancedGoogle, thinkingModes, normalizeThinking } from '../src/workspace/registry.js';
+import { canSelect, cloudIds, modelName, models, cloudRequestModel, outputCap, explorerModels, supportsThinking, advancedGoogleIds, isAdvancedGoogle, thinkingModes, normalizeThinking, excludedOpenRouterModel } from '../src/workspace/registry.js';
 import { Backend } from '../src/service.js';
 
 test('model catalog distinguishes known models from confirmed execution routes', () => {
@@ -89,4 +89,20 @@ test('adaptive thinking modes follow server capabilities',()=>{
   assert.equal(normalizeThinking('gemini-3.8-flash',route,'minimal'),'auto');
   assert.deepEqual(thinkingModes('gemini-3.8-flash',{provider:'gemini'}),['auto']);
   assert.deepEqual(thinkingModes('local',{provider:'kaggle'}),['off','light','medium','high','xhigh']);
+});
+
+test('redundant OpenRouter Gemma 4 models are hidden and unselectable; Google routes remain',()=>{
+  const removed=['or:google/gemma-4-26b-a4b-it:free','or:google/gemma-4-31b-it:free'];
+  const retained=['gemma-4-26b-a4b-it','gemma-4-31b-it','or:google/gemma-4-12b-it:free','or:other/model:free'];
+  const route={provider:'gemini',models:[...removed,...retained],openrouterModels:[...removed,...retained.filter(id=>id.startsWith('or:'))].map(id=>({id,name:id,max_tokens:4096}))};
+  for(const id of removed){
+    assert.equal(excludedOpenRouterModel(id),true);
+    assert.equal(canSelect(id,route),false);
+    assert.equal(explorerModels(route).some(m=>m.id===id),false);
+  }
+  for(const id of retained){
+    assert.equal(excludedOpenRouterModel(id),false);
+    assert.equal(canSelect(id,route),true);
+    assert.equal(explorerModels(route).some(m=>m.id===id),true);
+  }
 });
