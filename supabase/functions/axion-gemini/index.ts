@@ -256,7 +256,8 @@ Deno.serve(async (req) => {
   const accessMode = env('AXION_GEMINI_ACCESS_MODE') || 'allowlist';
   const allowed = env('AXION_GEMINI_ALLOWED_EMAILS').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   const allConfirmed = accessMode === 'authenticated';
-  const management = new URL(req.url).searchParams.get('community') === '1';
+  const managementRoute = new URL(req.url).searchParams.get('community');
+  const management = managementRoute === '1' || managementRoute === 'google';
   if (!base || !anon || !admin || (!management && !key) ||
       (!allConfirmed && (accessMode !== 'allowlist' || !allowed.length)) ||
       (!management && env('AXION_GEMINI_ENABLED') !== 'true'))
@@ -274,7 +275,7 @@ Deno.serve(async (req) => {
         (!allConfirmed && !allowed.includes(String(user.email).toLowerCase())))
       return json({ error: 'not_allowed' }, 403);
     if (management) {
-      const provider=new URL(req.url).searchParams.get('provider') || 'openrouter';
+      const provider=managementRoute==='google'?'google':(new URL(req.url).searchParams.get('provider') || 'openrouter');
       if(provider!=='openrouter' && provider!=='google')return json({error:'invalid_provider'},400);
       return await manageKey(req,base,admin,user.id,provider);
     }

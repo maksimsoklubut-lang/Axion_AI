@@ -132,7 +132,7 @@ export class Backend {
     const {data,error} = await this.db.auth.getSession();
     if (error || !valid() || data.session?.user.id !== context.owner) throw Error('Войдите снова.');
     signal?.throwIfAborted();
-    const response = await fetch(base.origin+CLOUD_PATH+'?community=1&provider='+provider,{
+    const response = await fetch(base.origin+CLOUD_PATH+(provider==='google'?'?community=google':'?community=1'),{
       method:action?'POST':'GET',headers:{Authorization:'Bearer '+data.session.access_token,apikey:this.config.publishableKey,'Content-Type':'application/json'},
       ...(action?{body:JSON.stringify({action,...values})}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000),
       credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'
