@@ -1,4 +1,4 @@
-import { modelName } from './workspace/registry.js?v=workspace-5-glm';
+import { modelName } from './workspace/registry.js?v=community-1';
 import { el, preference } from './ui.js';
 import {
   author,
@@ -111,7 +111,7 @@ export async function generate({ service, target, payload, message, signal, host
       message.metrics.ttft = elapsed();
     if (e.type === 'error') throw Error('Сервер сообщил об ошибке генерации.');
     if (e.type === 'start') {
-      record('Подготовка контекста', modelName(actualModel) || actualModel);
+      record('Подготовка контекста', modelName(actualModel, target) || actualModel);
       return;
     }
     for (const s of cleanSources(e.sources)) sources.set(s.url, s);
@@ -162,7 +162,7 @@ export async function generate({ service, target, payload, message, signal, host
         ])
           if (Number.isFinite(value)) message.metrics[field] = value;
         message.meta = [
-          modelName(actualModel) ||
+          modelName(actualModel, target) ||
             actualModel ||
             (target.provider === 'gemini'
               ? 'Google AI · модель не указана'

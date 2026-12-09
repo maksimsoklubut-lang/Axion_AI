@@ -1,6 +1,6 @@
 import { $, el, icon, button, preference, setPreference, notify } from '../ui.js';
 import { closeMobileSide } from '../shell.js';
-import { sections, toolsList, modelName } from './registry.js';
+import { sections, toolsList, modelName } from './registry.js?v=community-1';
 import { action, heading, row, empty, readScoped } from './components.js';
 
 const loaders = {
@@ -11,6 +11,7 @@ const loaders = {
   library: () => import('./collections.js').then((m) => m.libraryView),
   files: () => import('./collections.js').then((m) => m.filesView),
   analytics: () => import('./collections.js').then((m) => m.analyticsView),
+  community: () => import('./community.js?v=1').then(m=>m.communityView),
 };
 export function mountWorkspace(api) {
   const nav = $('workspaceNav'),
@@ -29,7 +30,7 @@ export function mountWorkspace(api) {
     async explore() {
       const epoch = api.epoch();
       try {
-        const { showExplorer } = await import('./explorer.js');
+        const { showExplorer } = await import('./explorer.js?v=community-1');
         if (api.epoch() === epoch && !$('explorer').open) showExplorer(api);
       } catch {
         notify('Не удалось загрузить список моделей.');
@@ -329,7 +330,7 @@ export function mountWorkspace(api) {
             : api.owner()
               ? 'Нет подтверждения'
               : 'Требуется вход';
-      $('composerModelName').textContent = modelName(api.model()) || 'Auto';
+      $('composerModelName').textContent = modelName(api.model(), route) || 'Auto';
       $('composerModel').disabled = api.locked();
       $('toolsButton').disabled = api.locked();
     },

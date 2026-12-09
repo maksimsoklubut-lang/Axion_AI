@@ -1,4 +1,4 @@
-import {cloudIds} from './workspace/registry.js?v=workspace-5-glm';
+import {cloudIds} from './workspace/registry.js?v=community-1';
 import { lease, sameTarget } from './data.js';
 const CLOUD_PATH = '/functions/v1/smart-worker';
 const labels = {
@@ -99,6 +99,9 @@ export class Backend {
       const known = cloudIds;
       target.modelSelection = Array.isArray(info.models);
       target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : known.filter(id => id === info.model);
+      target.openrouterModels = (Array.isArray(info.openrouter_models) ? info.openrouter_models : []).filter(m=>m && typeof m.id==='string' && /^or:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(m.id) && info.models?.includes(m.id) && typeof m.name==='string' && Number.isInteger(m.max_tokens) && m.max_tokens>0 && m.max_tokens<=131072);
+      target.openrouterSource = ['personal','community','server'].includes(info.openrouter_source) ? info.openrouter_source : null;
+      if (target.openrouterSource) target.models.push(...target.openrouterModels.map(m=>m.id));
       target.legacyGlmThinking = Array.isArray(info.models) && info.models.includes('glm-4.7-flash-thinking') && !(info.router_version >= 6);
       if (target.modelSelection && !target.models.length) {failure='Облачный сервер не объявил поддерживаемые модели.';throw Error();}
       if (valid() && !this.live()) {
@@ -113,6 +116,26 @@ export class Backend {
         this.changed(false);
       }
     }
+  }
+  async community(action, values = {}, signal) {
+    const context = this.account();
+    const valid = () => context.owner && this.account().owner === context.owner && this.account().epoch === context.epoch;
+    const base = new URL(this.config.supabaseUrl);
+    if (!valid() || base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co') || base.username || base.password || base.port || base.pathname !== '/') throw Error('Требуется вход.');
+    const {data,error} = await this.db.auth.getSession();
+    if (error || !valid() || data.session?.user.id !== context.owner) throw Error('Войдите снова.');
+    signal?.throwIfAborted();
+    const response = await fetch(base.origin+CLOUD_PATH+'?community=1',{
+      method:action?'POST':'GET',headers:{Authorization:'Bearer '+data.session.access_token,apikey:this.config.publishableKey,'Content-Type':'application/json'},
+      ...(action?{body:JSON.stringify({action,...values})}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000),
+      credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'
+    });
+    if (!valid()) {await response.body?.cancel();throw Error('Аккаунт изменился.');}
+    const result=await response.json().catch(()=>({}));
+    if (!response.ok || !Object.hasOwn(result,'key')) throw Error(result.error==='invalid_key' || result.error==='key_validation_failed'?'Ключ не подтверждён OpenRouter.':'Community Keys недоступен (HTTP '+response.status+').');
+    if (!valid()) throw Error('Аккаунт изменился.');
+    if (action) {this.cloud=null;void this.refreshCloud(true);}
+    return result;
   }
   async cloudApi(path, options, target) {
     const context = this.account();
@@ -137,7 +160,7 @@ export class Backend {
     if (!valid()) { await response.body?.cancel(); throw Error('Аккаунт изменился.'); }
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
-      throw Error(result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
+      throw Error(result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
         result.error === 'model_context_limit' ? 'Контекст слишком длинный для выбранной модели. Сократите историю.' :
         response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :

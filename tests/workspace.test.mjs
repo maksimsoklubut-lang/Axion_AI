@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canSelect, cloudIds, modelName, models, cloudRequestModel, outputCap } from '../src/workspace/registry.js';
+import { canSelect, cloudIds, modelName, models, cloudRequestModel, outputCap, explorerModels, supportsThinking } from '../src/workspace/registry.js';
 import { Backend } from '../src/service.js';
 
 test('model catalog distinguishes known models from confirmed execution routes', () => {
@@ -53,4 +53,16 @@ test('GLM single catalog entry, thinking compatibility and output ceiling', () =
   assert.equal(modelName('glm-4.7-flash-thinking'), 'GLM-4.7-Flash');
   assert.equal(outputCap('glm-4.7-flash', target), 131072);
   assert.equal(outputCap('gemini-3.5-flash-lite', target), 4096);
+});
+
+test('OpenRouter catalog and output limits depend on server route',()=>{
+  const id='or:example/model:free', m={id,name:'Free example',max_tokens:8000,reasoning:true};
+  const route={provider:'gemini',models:[id],openrouterModels:[m],max_tokens:4096};
+  assert.equal(canSelect(id,route),true);
+  assert.equal(canSelect(id,null),false);
+  assert.equal(explorerModels(route).find(x=>x.id===id).name,m.name);
+  assert.equal(outputCap(id,route),8000);
+  assert.equal(supportsThinking(id,route),true);
+  assert.equal(modelName(id,route),m.name);
+  assert.equal(explorerModels(null).some(x=>x.id===id),false);
 });

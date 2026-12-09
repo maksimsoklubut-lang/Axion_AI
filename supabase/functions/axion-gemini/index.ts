@@ -44,6 +44,121 @@ async function boundedBody(req: Request) {
     return JSON.parse(raw + decoder.decode());
   } finally { await reader.cancel().catch(() => {}); }
 }
+
+type KeySource = 'personal' | 'community' | 'server';
+const keyTable = 'axion_community_keys';
+const metaFields = 'mode,updated_at,personal_attempts,community_attempts';
+function donorId() {
+  const id = env('AXION_COMMUNITY_DONOR_ID');
+  return env('AXION_OPENROUTER_COMMUNITY_ENABLED') === 'true' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id : '';
+}
+function orEnabled() {
+  return env('AXION_OPENROUTER_ENABLED') === 'true' && !!env('AXION_KEY_ENCRYPTION_KEY');
+}
+function bytes64(b: Uint8Array) { return btoa(String.fromCharCode(...b)); }
+function from64(s: string) { return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
+async function masterKey() {
+  const raw = from64(env('AXION_KEY_ENCRYPTION_KEY'));
+  if (raw.length !== 32) throw Error('master_key');
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function seal(value: string, owner: string) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const result = await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData:new TextEncoder().encode(owner)}, await masterKey(), new TextEncoder().encode(value));
+  return bytes64(iv) + '.' + bytes64(new Uint8Array(result));
+}
+async function unseal(value: string, owner: string) {
+  const [iv, cipher] = value.split('.');
+  const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv:from64(iv), additionalData:new TextEncoder().encode(owner)}, await masterKey(), from64(cipher));
+  return new TextDecoder().decode(plain);
+}
+async function database(base: string, admin: string, path: string, method='GET', body?: unknown, prefer?: string) {
+  const result = await fetch(base + '/rest/v1/' + path, {
+    method, headers: {apikey:admin, Authorization:'Bearer '+admin, 'Content-Type':'application/json', ...(prefer ? {Prefer:prefer} : {})},
+    ...(body === undefined ? {} : {body:JSON.stringify(body)}), signal:AbortSignal.timeout(6000),
+  });
+  if (!result.ok) throw Error('key_database');
+  const raw = await result.text();
+  return raw ? JSON.parse(raw) : null;
+}
+async function keyMeta(base: string, admin: string, owner: string) {
+  const rows = await database(base, admin, keyTable+'?owner=eq.'+encodeURIComponent(owner)+'&select='+metaFields);
+  return rows[0] || null;
+}
+async function availableSource(base: string, admin: string, owner: string): Promise<KeySource | null> {
+  const own = await keyMeta(base, admin, owner);
+  if (own && ['personal','shared'].includes(own.mode)) return 'personal';
+  const donor = donorId();
+  if (donor && donor !== owner && (await keyMeta(base, admin, donor))?.mode === 'shared') return 'community';
+  return env('OPENROUTER_API_KEY') ? 'server' : null;
+}
+async function takeKey(base: string, admin: string, owner: string, source: KeySource) {
+  if (source === 'server') return env('OPENROUTER_API_KEY');
+  const donor = source === 'community' ? donorId() : owner;
+  if (!donor || (source === 'community' && donor === owner)) return '';
+  const rows = await database(base, admin, 'rpc/axion_take_openrouter_key', 'POST',
+    {p_owner:donor,p_requester:owner,p_shared:source==='community'});
+  const row = rows?.[0];
+  return row ? await unseal(row.ciphertext, donor) : '';
+}
+async function manageKey(req: Request, base: string, admin: string, owner: string) {
+  if (req.method === 'POST') {
+    let payload;
+    try { payload = await boundedBody(req); } catch { return json({error:'invalid_body'},400); }
+    const action = payload?.action;
+    const filter = keyTable+'?owner=eq.'+encodeURIComponent(owner);
+    if (action === 'delete') {
+      await database(base,admin,filter,'DELETE',undefined,'return=minimal');
+    } else if (action === 'mode') {
+      if (!['personal','shared','paused'].includes(payload.mode)) return json({error:'invalid_mode'},400);
+      if (payload.mode === 'shared' && payload.share_consent !== true) return json({error:'consent_required'},400);
+      const old = await keyMeta(base,admin,owner);
+      if (!old) return json({error:'no_key'},404);
+      await database(base,admin,filter,'PATCH',{mode:payload.mode,updated_at:new Date().toISOString()},'return=minimal');
+    } else if (action === 'save') {
+      if (!orEnabled()) return json({error:'openrouter_disabled'},503);
+      const key = typeof payload.key === 'string' ? payload.key.trim() : '';
+      if (!/^sk-or-v1-[A-Za-z0-9_-]{20,200}$/.test(key)) return json({error:'invalid_key'},400);
+      const check = await fetch('https://openrouter.ai/api/v1/key',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(6000),redirect:'error'});
+      await check.body?.cancel().catch(()=>{});
+      if (!check.ok) return json({error:'key_validation_failed'},check.status===401 || check.status===403 ? 400 : 502);
+      await database(base,admin,keyTable+'?on_conflict=owner','POST',
+        {owner,ciphertext:await seal(key,owner),mode:'personal',updated_at:new Date().toISOString()},
+        'resolution=merge-duplicates,return=minimal');
+    } else return json({error:'invalid_action'},400);
+  }
+  return json({key:await keyMeta(base,admin,owner), enabled:orEnabled(),
+    community_enabled:orEnabled() && donorId()===owner, community_pilot:orEnabled() && !!donorId()});
+}
+type OrModel = {id:string; name:string; max_tokens:number; context:number; reasoning:boolean};
+let orCache: {until:number; models:OrModel[]} | null = null;
+function zeroPrice(x: unknown) {
+  return (typeof x==='string' && x.trim()!=='' || typeof x==='number') && Number(x)===0;
+}
+async function freeCatalog(): Promise<OrModel[]> {
+  if (orCache && orCache.until>Date.now()) return orCache.models;
+  const response = await fetch('https://openrouter.ai/api/v1/models',{signal:AbortSignal.timeout(6000),redirect:'error'});
+  if (!response.ok) throw Error('openrouter_catalog');
+  const body = await response.json();
+  if (!Array.isArray(body.data)) throw Error('openrouter_catalog');
+  const result: OrModel[] = [];
+  for (const m of body.data) {
+    if (typeof m.id !== 'string' || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(m.id) ||
+        !zeroPrice(m.pricing?.prompt) || !zeroPrice(m.pricing?.completion) ||
+        !Object.values(m.pricing).every(zeroPrice) ||
+        !m.architecture?.input_modalities?.includes('text') || !m.architecture?.output_modalities?.includes('text')) continue;
+    const context = Math.floor(Number(m.context_length));
+    if (!Number.isFinite(context) || context<1024) continue;
+    const completion = Math.floor(Number(m.top_provider?.max_completion_tokens));
+    const max = Math.min(131072, context, completion>0 ? completion : 4096);
+    result.push({id:'or:'+m.id,name:String(m.name || m.id).slice(0,120),max_tokens:max,context,
+      reasoning:Array.isArray(m.supported_parameters) && m.supported_parameters.includes('reasoning')});
+  }
+  orCache={until:Date.now()+60000,models:result};
+  return result;
+}
+
 Deno.serve(async (req) => {
   if (req.headers.get('Origin') !== origin) return json({ error: 'origin' }, 403);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -58,9 +173,10 @@ Deno.serve(async (req) => {
   const accessMode = env('AXION_GEMINI_ACCESS_MODE') || 'allowlist';
   const allowed = env('AXION_GEMINI_ALLOWED_EMAILS').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   const allConfirmed = accessMode === 'authenticated';
-  if (!base || !anon || !admin || !key ||
+  const management = new URL(req.url).searchParams.get('community') === '1';
+  if (!base || !anon || !admin || (!management && !key) ||
       (!allConfirmed && (accessMode !== 'allowlist' || !allowed.length)) ||
-      env('AXION_GEMINI_ENABLED') !== 'true')
+      (!management && env('AXION_GEMINI_ENABLED') !== 'true'))
     return json({ error: 'cloud_disabled' }, 503);
   const auth = req.headers.get('Authorization') || '';
   if (!/^Bearer [^\s]+$/.test(auth)) return json({ error: 'auth' }, 401);
@@ -74,7 +190,15 @@ Deno.serve(async (req) => {
     if (!user.id || !user.email_confirmed_at || !user.email ||
         (!allConfirmed && !allowed.includes(String(user.email).toLowerCase())))
       return json({ error: 'not_allowed' }, 403);
-    if (req.method === 'GET') return json({ available: true, model: 'gemini-3.5-flash-lite', models: Object.keys(models).filter(m => !m.startsWith('glm-') || zaiEnabled), router_version: 6 });
+    if (management) return await manageKey(req,base,admin,user.id);
+    if (req.method === 'GET') {
+      let source: KeySource | null = null, catalog: OrModel[] = [];
+      if (orEnabled()) try {
+        source = await availableSource(base,admin,user.id);
+        if (source) catalog = await freeCatalog();
+      } catch { source=null; }
+      return json({available:true,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>!m.startsWith('glm-')||zaiEnabled),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:source,router_version:7});
+    }
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
     const input = payload?.messages;
@@ -92,12 +216,25 @@ Deno.serve(async (req) => {
       return json({ error: 'context_limit' }, 400);
     // Conservative UTF-8 byte budget plus per-turn/system overhead. Not an exact tokenizer.
     const estimate = input.reduce((n, m) => n + new TextEncoder().encode(m.content).length + 64, 512);
-    const model = chooseModel(payload.cloud_model, estimate);
+    const isOr = typeof payload.cloud_model==='string' && payload.cloud_model.startsWith('or:');
+    let orModel: OrModel | undefined, orKey = '';
+    if (isOr) {
+      if (!orEnabled() || payload.openrouter_consent!==true) return json({error:'openrouter_disabled_or_consent'},403);
+      orModel=(await freeCatalog()).find(m=>m.id===payload.cloud_model);
+      if (!orModel) return json({error:'invalid_model'},400);
+      if (estimate+64>=orModel.context) return json({error:'model_context_limit'},400);
+      const source=await availableSource(base,admin,user.id);
+      if (!source || source!==payload.openrouter_source) return json({error:'key_source_changed'},409);
+      orKey=await takeKey(base,admin,user.id,source);
+      if (!orKey) return json({error:'key_source_changed'},409);
+    }
+    const model = isOr ? orModel!.id : chooseModel(payload.cloud_model, estimate);
     if (!model) return json({ error: 'invalid_model' }, 400);
     const isZai = model.startsWith('glm-');
     if (isZai && !zaiEnabled) return json({ error: 'invalid_model' }, 400);
     if (model.startsWith('gemma-') && estimate > 14400)
       return json({ error: 'model_context_limit' }, 400);
+    if (!isOr) {
     const requestId = crypto.randomUUID();
     const reserve = await fetch(base + '/rest/v1/rpc/' + (isZai ? 'axion_zai_reserve' : 'axion_cloud_reserve'), {
       method: 'POST',
@@ -112,16 +249,26 @@ Deno.serve(async (req) => {
       if (['user_quota', 'global_quota', 'model_quota', 'concurrency_limit'].includes(decision)) return json({ error: decision }, 429);
       return json({ error: 'quota_unavailable' }, 503);
     }
-    const cap = isZai ? 131072 : 4096;
+    }
+    const cap = isOr ? Math.min(orModel!.max_tokens,orModel!.context-estimate) : isZai ? 131072 : 4096;
     const max = Math.min(cap, Math.max(64, Number(payload.max_new_tokens) || cap));
     const contents = input.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const start = Date.now();
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), isZai ? 135000 : 95000);
+    const timer = setTimeout(() => abort.abort(), isOr ? 120000 : isZai ? 135000 : 95000);
     req.signal.addEventListener('abort', () => abort.abort(), { once: true });
     let upstream: Response;
     try {
-      if (isZai) {
+      if (isOr) {
+        upstream = await fetch('https://openrouter.ai/api/v1/chat/completions',{
+          method:'POST',headers:{Authorization:'Bearer '+orKey,'Content-Type':'application/json','HTTP-Referer':origin,'X-Title':'Axion AI'},
+          body:JSON.stringify({model:orModel!.id.slice(3),stream:true,max_tokens:Math.floor(max),
+            provider:{max_price:{prompt:0,completion:0,request:0},data_collection:'deny',zdr:true,allow_fallbacks:false},
+            ...(orModel!.reasoning && payload.reasoning_effort!=='off' ? {reasoning:{effort:'medium'}} : {}),
+            messages:[{role:'system',content:'You are an AI assistant in Axion. Answer in the user language. Do not claim access to local files, tools or live web search.'},...input.map(m=>({role:m.role,content:m.content}))]}),
+          signal:abort.signal,redirect:'error',
+        });
+      } else if (isZai) {
         upstream = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
           method: 'POST', headers: { Authorization: 'Bearer ' + zaiKey, 'Content-Type': 'application/json' },
           body: JSON.stringify({ model: 'glm-4.7-flash', stream: true, max_tokens: Math.floor(max),
@@ -133,7 +280,7 @@ Deno.serve(async (req) => {
         method: 'POST',
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: 'You are ' + models[model] + ', a cloud model in Axion. Answer in the user language. Be clear about limitations; do not claim access to local files, tools or live web search.' }] },
+          systemInstruction: { parts: [{ text: 'You are ' + models[model as Model] + ', a cloud model in Axion. Answer in the user language. Be clear about limitations; do not claim access to local files, tools or live web search.' }] },
           contents, generationConfig: { maxOutputTokens: Math.floor(max), candidateCount: 1 }
         }),
         signal: abort.signal,
@@ -142,7 +289,7 @@ Deno.serve(async (req) => {
     if (!upstream.ok || !upstream.body) {
       clearTimeout(timer); await upstream.body?.cancel().catch(() => {});
      
-      return json({ error: isZai ? 'zai_error' : 'gemini_error' }, upstream.status === 429 ? 429 : 502);
+      return json({ error: isOr ? 'openrouter_error' : isZai ? 'zai_error' : 'gemini_error' }, upstream.status === 429 || upstream.status === 402 ? upstream.status : 502);
     }
     const reader = upstream.body.getReader(), enc = new TextEncoder(), dec = new TextDecoder();
     const stream = new ReadableStream<Uint8Array>({
@@ -154,12 +301,13 @@ Deno.serve(async (req) => {
           if (!data || data === '[DONE]') return;
           const e = JSON.parse(data);
           if (e.error) throw Error('upstream');
-          if (isZai) {
+          if (isZai || isOr) {
             const c = e.choices?.[0], d = c?.delta;
-            if (typeof d?.reasoning_content === 'string' && d.reasoning_content) {
-              reason += d.reasoning_content;
+            const thought = d?.reasoning_content ?? d?.reasoning;
+            if (typeof thought === 'string' && thought) {
+              reason += thought;
               if (reason.length > 8000000) throw Error('size');
-              emit({ type: 'delta', reason: d.reasoning_content });
+              emit({ type: 'delta', reason: thought });
             }
             if (typeof d?.content === 'string' && d.content) {
               content += d.content;
@@ -193,7 +341,7 @@ Deno.serve(async (req) => {
           }
           parse(remainder + dec.decode());
           if (!content || !finish) throw Error('empty_or_interrupted');
-          emit({ type: 'done', content, reason, tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai ? 'stop' : 'STOP'), artifacts: [], model });
+          emit({ type: 'done', content, reason, tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model });
           controller.close();
         } catch { try { emit({ type: 'error' }); controller.close(); } catch { /* disconnected */ } }
         finally { clearTimeout(timer); await reader.cancel().catch(() => {}); }
