@@ -68,7 +68,11 @@ export class Backend {
         cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         signal: AbortSignal.timeout(8000)
       });
-      if (!r.ok || !(await r.json()).available) throw Error();
+      if (!r.ok) throw Error();
+      const info = await r.json();
+      if (!info.available) throw Error();
+      const known = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it'];
+      target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : [known[0]];
       if (valid() && !this.live()) {
         this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 180000 };
         this.changed(false);
@@ -98,7 +102,10 @@ export class Backend {
     if (!valid()) { await response.body?.cancel(); throw Error('Аккаунт изменился.'); }
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
-      throw Error(response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :
+      throw Error(result.error === 'user_quota' ? 'Лимит аккаунта: 5 запросов за 24 часа или 2 в минуту.' :
+        result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
+        result.error === 'model_context_limit' ? 'Контекст слишком длинный для Gemma. Выберите Gemini или сократите историю.' :
+        response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :
         result.error === 'context_limit' ? 'Контекст слишком длинный для облачного режима. Начните новый чат.' :
         result.error === 'quota_unavailable' ? 'Квота облачного сервера не настроена.' :
         'Gemini недоступен (HTTP ' + response.status + ').');
