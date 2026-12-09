@@ -15,7 +15,7 @@ grant select,insert,update,delete on table public.axion_google_keys to service_r
 -- Single atomic allocation: UPDATE locks the row, so a committed revoke prevents new allocations.
 -- No quota retry, no automatic key rotation. Counter counts allocated attempts, not successful replies.
 create or replace function public.axion_take_google_key(p_owner uuid,p_requester uuid,p_shared boolean)
-returns table(ciphertext text) language sql security invoker set search_path='' as $$
+returns table(ciphertext text) language sql security invoker set search_path='' as $axion$
   update public.axion_google_keys k set
     personal_attempts=k.personal_attempts+case when p_shared then 0 else 1 end,
     community_attempts=k.community_attempts+case when p_shared then 1 else 0 end
@@ -24,13 +24,13 @@ returns table(ciphertext text) language sql security invoker set search_path='' 
     (p_shared is false and p_requester=p_owner and k.mode in ('personal','shared'))
   )
   returning k.ciphertext;
-$$;
+$axion$;
 revoke all on function public.axion_take_google_key(uuid,uuid,boolean) from public,anon,authenticated;
 grant execute on function public.axion_take_google_key(uuid,uuid,boolean) to service_role;
 
 -- Separate atomic gate for advanced model requests; revocation blocks new allocations.
 create or replace function public.axion_take_google_advanced_key(p_owner uuid,p_requester uuid,p_shared boolean)
-returns table(ciphertext text) language sql security invoker set search_path='' as $
+returns table(ciphertext text) language sql security invoker set search_path='' as $axion$
   update public.axion_google_keys k set
     personal_attempts=k.personal_attempts+case when p_shared then 0 else 1 end,
     community_attempts=k.community_attempts+case when p_shared then 1 else 0 end
@@ -39,7 +39,7 @@ returns table(ciphertext text) language sql security invoker set search_path='' 
     (p_shared is false and p_requester=p_owner and k.mode in ('personal','shared'))
   )
   returning k.ciphertext;
-$;
+$axion$;
 revoke all on function public.axion_take_google_advanced_key(uuid,uuid,boolean) from public,anon,authenticated;
 grant execute on function public.axion_take_google_advanced_key(uuid,uuid,boolean) to service_role;
 commit;
