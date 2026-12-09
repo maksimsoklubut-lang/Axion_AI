@@ -40,6 +40,10 @@ export class Backend {
   }
   async refreshCloud() {
     const context = this.account();
+    // Reuse a recently verified cloud route; avoid an Edge Function call every heartbeat.
+    if (!this.live() && this.cloudLive() && this.cloud.expires - Date.now() > 60000) return;
+    if (!this.live() && this.cloudProbe?.owner === context.owner &&
+        this.cloudProbe.epoch === context.epoch && this.cloudProbe.until > Date.now()) return;
     const seq = (this.cloudSeq || 0) + 1;
     this.cloudSeq = seq;
     const valid = () => seq === this.cloudSeq && this.account().epoch === context.epoch &&
@@ -48,6 +52,7 @@ export class Backend {
       if (this.cloud) { this.cloud = null; this.changed(false); }
       return;
     }
+    this.cloudProbe = { owner: context.owner, epoch: context.epoch, until: Date.now() + 30000 };
     try {
       const base = new URL(this.config.supabaseUrl);
       if (base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co') ||
@@ -65,7 +70,7 @@ export class Backend {
       });
       if (!r.ok || !(await r.json()).available) throw Error();
       if (valid() && !this.live()) {
-        this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 60000 };
+        this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 180000 };
         this.changed(false);
       }
     } catch {
