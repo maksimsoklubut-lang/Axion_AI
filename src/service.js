@@ -95,8 +95,9 @@ export class Backend {
       }
       const info = await r.json();
       if (!info.available) { failure = 'Edge Function вернула неожиданный ответ проверки.'; throw Error(); }
-      const known = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it', 'glm-4.7-flash', 'glm-4.7-flash-thinking'];
+      const known = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it', 'glm-4.7-flash'];
       target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : [known[0]];
+      target.legacyGlmThinking = Array.isArray(info.models) && info.models.includes('glm-4.7-flash-thinking') && !(info.router_version >= 6);
       if (valid() && !this.live()) {
         this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 180000 };
         this.cloudStatus = { owner: context.owner, epoch: context.epoch, text: 'Облачный API доступен.' };

@@ -5,11 +5,11 @@ const models = {
   'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite',
   'gemma-4-26b-a4b-it': 'Gemma 4 26B-A4B',
   'gemma-4-31b-it': 'Gemma 4 31B',
-  'glm-4.7-flash': 'GLM-4.7-Flash Instant',
-  'glm-4.7-flash-thinking': 'GLM-4.7-Flash Thinking',
+  'glm-4.7-flash': 'GLM-4.7-Flash',
 } as const;
 type Model = keyof typeof models;
 function chooseModel(requested: unknown, estimate: number): Model | null {
+  if (requested === 'glm-4.7-flash-thinking') return 'glm-4.7-flash'; // old frontend
   if (requested === undefined) return 'gemini-3.5-flash-lite'; // old frontend
   if (requested === 'auto') {
     // Context-length heuristic, not a quality classifier or quota bypass.
@@ -74,7 +74,7 @@ Deno.serve(async (req) => {
     if (!user.id || !user.email_confirmed_at || !user.email ||
         (!allConfirmed && !allowed.includes(String(user.email).toLowerCase())))
       return json({ error: 'not_allowed' }, 403);
-    if (req.method === 'GET') return json({ available: true, model: 'gemini-3.5-flash-lite', models: Object.keys(models).filter(m => !m.startsWith('glm-') || zaiEnabled), router_version: 5 });
+    if (req.method === 'GET') return json({ available: true, model: 'gemini-3.5-flash-lite', models: Object.keys(models).filter(m => !m.startsWith('glm-') || zaiEnabled), router_version: 6 });
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
     const input = payload?.messages;
@@ -125,7 +125,7 @@ Deno.serve(async (req) => {
         upstream = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
           method: 'POST', headers: { Authorization: 'Bearer ' + zaiKey, 'Content-Type': 'application/json' },
           body: JSON.stringify({ model: 'glm-4.7-flash', stream: true, max_tokens: Math.floor(max),
-            thinking: { type: model === 'glm-4.7-flash-thinking' ? 'enabled' : 'disabled' },
+            thinking: { type: payload.cloud_model === 'glm-4.7-flash-thinking' || ['light', 'medium', 'high', 'xhigh'].includes(payload.reasoning_effort) ? 'enabled' : 'disabled' },
             messages: [{ role: 'system', content: 'You are GLM-4.7-Flash in Axion. Answer in the user language. Do not claim access to local files, tools or live web search.' }, ...input.map(m => ({ role: m.role, content: m.content }))],
           }), signal: abort.signal, redirect: 'error',
         });

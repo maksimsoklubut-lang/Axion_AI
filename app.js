@@ -15,7 +15,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=cloud-glm-51';
+import { Backend } from './src/service.js?v=cloud-glm-6';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -130,17 +130,43 @@ function controls() {
     if (selector.selectedOptions[0]?.disabled && cloudModels.length > 1) selector.value = cloudModels[0];
     const label = $('cloudModelControl').querySelector('span');
     const sync = () => { label.textContent = selector.selectedOptions[0]?.textContent || 'Модель'; };
-    selector.onchange = sync;
+    selector.onchange = () => controls();
     sync();
-    for (const id of ['thinking','search','composerProfile']) {
-      $(id).parentElement.style.display = cloudModels.length > 1 ? 'none' : '';
-    }
   }
   $('prompt').readOnly = !!busy;
   $('login').disabled = blocked || !db;
   $('logout').disabled = blocked;
   $('import').disabled = blocked || conflict;
-  $('thinking').disabled = $('search').disabled = $('composerProfile').disabled = blocked || chatTarget()?.provider === 'gemini';
+  const cloud = chatTarget()?.provider === 'gemini';
+  const glm = cloud && (cloudModels.length === 1 ? cloudModels[0] : selector?.value) === 'glm-4.7-flash';
+  const thinking = $('thinking');
+  const thinkingLabel = thinking.parentElement;
+  // The local model supports multiple effort levels; GLM supports binary thinking only.
+  if (glm && thinking.value !== 'off' && thinking.value !== 'medium') thinking.value = 'medium';
+  for (const option of thinking.options) {
+    option.hidden = option.disabled = !!glm && !['off', 'medium'].includes(option.value);
+    if (option.value === 'medium') option.textContent = glm ? 'Вкл.' : 'Среднее';
+  }
+  thinkingLabel.style.display = cloud && !glm ? 'none' : '';
+  thinking.disabled = blocked || (cloud && !glm);
+  const syncThinkingLabel = () => {
+    if (chatTarget()?.provider === 'gemini' && (chatTarget()?.models?.length === 1 ? chatTarget().models[0] : $('cloudModel')?.value) === 'glm-4.7-flash') {
+      thinkingLabel.querySelector('span').textContent = thinking.value === 'off' ? 'Thinking выкл.' : 'Thinking вкл.';
+      thinkingLabel.title = 'GLM Thinking: ' + (thinking.value === 'off' ? 'выключено' : 'включено');
+    } else {
+      thinkingLabel.querySelector('span').textContent = thinking.value === 'off' ? 'Мышление выкл.' : 'Мышление';
+      thinkingLabel.title = 'Глубина рассуждения · ' + (thinking.selectedOptions[0]?.textContent || '');
+    }
+  };
+  if (!thinking.dataset.glmListener) {
+    thinking.addEventListener('change', () => controls());
+    thinking.dataset.glmListener = '1';
+  }
+  syncThinkingLabel();
+  for (const id of ['search','composerProfile']) {
+    $(id).parentElement.style.display = cloud ? 'none' : '';
+    $(id).disabled = blocked || cloud;
+  }
   $('menuAuth').disabled = blocked || !db;
 }
 function updateAccount() {
@@ -825,7 +851,9 @@ async function send(options = {}) {
       cloudConsentEpoch = epoch;
     }
   }
-  const cloudModel = target.provider === 'gemini' && target.models?.length > 1 ? $('cloudModel')?.value : undefined;
+  const cloudModel = target.provider === 'gemini' ? (target.models?.length === 1 ? target.models[0] : $('cloudModel')?.value) : undefined;
+  const reasoningEffort = $('thinking').value;
+  const routedModel = cloudModel === 'glm-4.7-flash' && target.legacyGlmThinking && reasoningEffort !== 'off' ? 'glm-4.7-flash-thinking' : cloudModel;
   const job = begin('generation');
   if (!job) return;
   job.target = target;
@@ -844,14 +872,14 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=cloud-glm-5'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=cloud-glm-6'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
       messages: requestMessages(c.messages, target),
-      ...(cloudModel ? { cloud_model: cloudModel } : {}),
+      ...(routedModel ? { cloud_model: routedModel } : {}),
       chat_id: c.id,
-      reasoning_effort: $('thinking').value,
+      reasoning_effort: reasoningEffort,
       web_mode: $('search').value,
       max_new_tokens: Math.min(
         Math.max(64, Number($('budget').value) || 32000),
