@@ -275,6 +275,10 @@ let orCache: {until:number; models:OrModel[]} | null = null;
 function zeroPrice(x: unknown) {
   return (typeof x==='string' && x.trim()!=='' || typeof x==='number') && Number(x)===0;
 }
+// Axion already offers these models directly via Google AI Studio.
+function excludedOpenRouterModel(id: unknown) {
+  return typeof id==='string' && /^(?:or:)?google\/gemma-4-(?:26b(?:-a4b)?|31b)(?:-it)?(?::free)?$/i.test(id);
+}
 async function freeCatalog(): Promise<OrModel[]> {
   if (orCache && orCache.until>Date.now()) return orCache.models;
   const response = await fetch('https://openrouter.ai/api/v1/models',{signal:AbortSignal.timeout(6000),redirect:'error'});
@@ -283,7 +287,7 @@ async function freeCatalog(): Promise<OrModel[]> {
   if (!Array.isArray(body.data)) throw Error('openrouter_catalog');
   const result: OrModel[] = [];
   for (const m of body.data) {
-    if (typeof m.id !== 'string' || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(m.id) ||
+    if (typeof m.id !== 'string' || excludedOpenRouterModel(m.id) || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(m.id) ||
         !zeroPrice(m.pricing?.prompt) || !zeroPrice(m.pricing?.completion) ||
         !Object.values(m.pricing).every(zeroPrice) ||
         !m.architecture?.input_modalities?.includes('text') || !m.architecture?.output_modalities?.includes('text')) continue;
@@ -371,6 +375,7 @@ Deno.serve(async (req) => {
     let orModel: OrModel | undefined, orKey = '', orSource: KeySource | null = null;
     if (isOr) {
       if (!orEnabled() || payload.openrouter_consent!==true) return json({error:'openrouter_disabled_or_consent'},403);
+      if (excludedOpenRouterModel(payload.cloud_model)) return json({error:'invalid_model'},400);
       orModel=(await freeCatalog()).find(m=>m.id===payload.cloud_model);
       if (!orModel) return json({error:'invalid_model'},400);
       if (estimate+64>=orModel.context) return json({error:'model_context_limit'},400);

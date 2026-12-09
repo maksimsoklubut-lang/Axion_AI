@@ -162,7 +162,14 @@ async def suite(p, browser_name, base, out):
         await expect(l('#composeUnit')).to_be_visible()
         await expect(l('#send')).to_be_disabled()
         await l('[data-prompt]').first.click();await expect(l('#prompt')).to_have_value(__import__('re').compile('Transformer'))
-        await record('guest mode and prompt starters')
+        await expect(l('#send')).to_be_enabled()
+        await l('#send').click()
+        await expect(l('#signupDialog')).to_be_visible()
+        await expect(l('#prompt')).to_have_value(__import__('re').compile('Transformer'))
+        await close('#signupDialog')
+        await record('guest composer and registration gate')
+        await l('#interfaceMode').click()
+        await expect(l('html')).to_have_attribute('data-interface','advanced')
         layouts={}
         for w,h in [(360,800),(390,844),(768,1024),(1024,768),(1366,768),(1920,1080)]:
             await page.set_viewport_size({'width':w,'height':h})
@@ -187,10 +194,15 @@ async def suite(p, browser_name, base, out):
         await l('#stream').select_option('natural');await l('#density').select_option('compact');await close()
         await page.reload();await expect(l('#stream')).to_have_value('natural')
         await prefs('account')
-        await click('#login')
+        await close('#prefs')
+        await l('#prompt').fill('Черновик до входа')
+        await l('#prompt').press('Enter')
+        await expect(l('#signupDialog')).to_be_visible()
+        await click('#signupContinue')
         await expect(l('#accountName')).to_have_text('Тестовый профиль')
         assert backend.authorize['provider']==['google'] and backend.authorize['code_challenge_method'][0].lower()=='s256'
         assert 'code=' not in page.url
+        await expect(l('#prompt')).to_have_value('Черновик до входа')
         await record('appearance persistence and Google OAuth PKCE redirect/callback via local provider fixture')
         await l('#file').set_input_files({'name':'notes.txt','mimeType':'text/plain','buffer':b'hello'})
         await expect(l('#attachments')).to_contain_text('notes.txt')

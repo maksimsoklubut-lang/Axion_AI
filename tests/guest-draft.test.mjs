@@ -1,0 +1,6 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {saveGuestDraft,takeGuestDraft,clearGuestDraft,composerCanSubmit} from '../src/guest-draft.js';
+const store=()=>{const m=new Map();return {getItem:k=>m.get(k)||null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
+test('guest draft is one-time, same-tab and time-limited',()=>{const s=store();assert.equal(saveGuestDraft(s,'Привет',100),true);assert.equal(takeGuestDraft(s,101),'Привет');assert.equal(takeGuestDraft(s,102),'');saveGuestDraft(s,'Expired',100);assert.equal(takeGuestDraft(s,1800101),'');saveGuestDraft(s,'Delete',100);clearGuestDraft(s);assert.equal(takeGuestDraft(s,101),'');assert.equal(saveGuestDraft(s,' '.repeat(5),100),false);});
+test('guest can submit text but signed-in user still requires readiness',()=>{assert.equal(composerCanSubmit({owner:null,locked:false,ready:false,text:'Hello'}),true);assert.equal(composerCanSubmit({owner:null,locked:false,text:' '}),false);assert.equal(composerCanSubmit({owner:'a',locked:false,ready:false,text:'Hello'}),false);assert.equal(composerCanSubmit({owner:'a',locked:false,ready:true,text:'Hello'}),true);assert.equal(composerCanSubmit({owner:'a',locked:false,ready:true,text:'',attachments:1}),true);assert.equal(composerCanSubmit({owner:null,locked:true,text:'Hello'}),false);});

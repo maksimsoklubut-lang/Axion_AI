@@ -81,8 +81,11 @@ export const advancedGoogleIds = ['gemini-3-flash-preview','gemini-3.6-flash','g
 export function isAdvancedGoogle(id) { return advancedGoogleIds.includes(id); }
 export const cloudIds = models.filter((m) => m.id !== 'local' && m.id !== 'auto').map((m) => m.id);
 export const modelName = (id, route) => models.find((m) => m.id === (id === 'glm-4.7-flash-thinking' ? 'glm-4.7-flash' : id))?.name || route?.openrouterModels?.find(m=>m.id===id)?.name || (typeof id==='string' && id.startsWith('or:') ? id.slice(3) : undefined);
+export function excludedOpenRouterModel(id) {
+  return typeof id==='string' && /^(?:or:)?google\/gemma-4-(?:26b(?:-a4b)?|31b)(?:-it)?(?::free)?$/i.test(id);
+}
 export function explorerModels(route) {
-  return [...models,...(route?.openrouterModels || []).map(m=>({...m,group:'OpenRouter · Free',icon:'spark',description:'Бесплатная текстовая модель · '+m.max_tokens+' токенов вывода максимум'}))];
+  return [...models,...(route?.openrouterModels || []).filter(m=>!excludedOpenRouterModel(m.id)).map(m=>({...m,group:'OpenRouter · Free',icon:'spark',description:'Бесплатная текстовая модель · '+m.max_tokens+' токенов вывода максимум'}))];
 }
 export const THINKING_LABELS={auto:'Auto',off:'Off',on:'On',minimal:'Minimal',light:'Fast',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High',max:'Maximum'};
 export function thinkingModes(id,route) {
@@ -112,7 +115,7 @@ export function outputCap(id, target) {
 }
 export function canSelect(id, route) {
   if (id === 'auto') return true;
-  if (!route) return false;
+  if (!route || excludedOpenRouterModel(id)) return false;
   return route.provider === 'gemini' ? !!route.models?.includes(id) : id === 'local';
 }
 export const sections = [
@@ -139,6 +142,7 @@ export const toolsList = [
   ['projects', 'Работа с проектами', 'archive', 'projects'],
 ];
 export const interfaceDefaults = {
+  interface:'simple',
   accent: 'violet',
   lite: 'false',
   homeTools: 'true',

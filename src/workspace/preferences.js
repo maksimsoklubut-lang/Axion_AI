@@ -1,7 +1,7 @@
 import { adminEntry } from './admin.js';
 import { $, el, preference, setPreference, notify } from '../ui.js';
 import { action, field } from './components.js';
-import { interfaceDefaults } from './registry.js';
+import { interfaceDefaults } from './registry.js?v=simple-1';
 import { settings } from '../shell.js';
 
 export function initPreferences(api, refresh) {
@@ -44,6 +44,7 @@ export function initPreferences(api, refresh) {
     };
     pane.append(f.wrap);
   }
+  pref(document.querySelector('[data-pane=appearance]'), 'interface', 'Интерфейс', [['simple','Простой'],['advanced','Расширенный']]);
   pref(document.querySelector('[data-pane=appearance]'), 'accent', 'Акцент', [
     ['violet', 'Лаванда'],
     ['mint', 'Мята'],
@@ -118,6 +119,7 @@ export function initPreferences(api, refresh) {
     }),
   );
   const query = field('Найти настройку', 'search');
+  query.wrap.classList.add('advanced-settings-search');
   query.control.id = 'settingsQuery';
   $('prefs').querySelector('.settings-grid').before(query.wrap);
   query.control.oninput = () => {

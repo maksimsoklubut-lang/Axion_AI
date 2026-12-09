@@ -1,5 +1,5 @@
 import { $, el, icon } from '../ui.js';
-import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=adaptive-thinking-1';
+import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=simple-1';
 import {keySourceName,failureText,activeBackoff,keyProvider,routeKeySource} from '../openrouter-status.js?v=3';
 import { row, readScoped, saveScoped } from './components.js';
 export function showExplorer(api) {
@@ -15,7 +15,10 @@ export function showExplorer(api) {
     let group = null;
     const route = api.route(),
       records = readScoped(scope, 'usage', []);
-    for (const m of explorerModels(route)) {
+    const simple=document.documentElement.dataset.interface!=='advanced';
+    const all=explorerModels(route);
+    for (const m of all) {
+      if(simple&&route&&!canSelect(m.id,route))continue;
       if (
         (only && !favorites.has(m.id)) ||
         !(m.name + ' ' + m.group).toLowerCase().includes(input.value.toLowerCase())
@@ -24,8 +27,8 @@ export function showExplorer(api) {
       if (group !== m.group) {
         group = m.group;
         list.append(el('h3', 'ws-kicker', group));
-        if(group==='Google · Gemini'||group==='Google · Gemma')list.append(el('p','','Источник Google: '+(keySourceName(route?.googleSource)||'не подтверждён')+' · доступны по настройкам: '+(route?.googleSources||[]).map(keySourceName).filter(Boolean).join(', ')+' · квота проверяется при запросе.'));
-        if(group==='OpenRouter · Free')list.append(el('p','', 'Источник: '+(keySourceName(route?.openrouterSource)||'не подтверждён')+' · доступные по настройкам: '+(route?.openrouterSources||[]).map(keySourceName).filter(Boolean).join(', ')+' · квота проверяется при запросе.'));
+        if(!simple&&(group==='Google · Gemini'||group==='Google · Gemma'))list.append(el('p','','Источник Google: '+(keySourceName(route?.googleSource)||'не подтверждён')+' · доступны по настройкам: '+(route?.googleSources||[]).map(keySourceName).filter(Boolean).join(', ')+' · квота проверяется при запросе.'));
+        if(!simple&&group==='OpenRouter · Free')list.append(el('p','', 'Источник: '+(keySourceName(route?.openrouterSource)||'не подтверждён')+' · доступные по настройкам: '+(route?.openrouterSources||[]).map(keySourceName).filter(Boolean).join(', ')+' · квота проверяется при запросе.'));
       }
       const enabled = canSelect(m.id, route),
         line = el('div', 'explorer-row');
@@ -37,7 +40,7 @@ export function showExplorer(api) {
         m.description + (enabled && m.id!=='auto' ? ' · Thinking: '+thinkingModes(m.id,route).map(x=>THINKING_LABELS[x]).join('/') : '') + (failure ? ' · '+failureText(failure) : '') +
         (m.id === 'local' && route?.vision ? ' Vision доступен.' : '') +
         (usage ? ' · Ответов на устройстве: ' + usage : '');
-      const b = row(m.name, description, m.icon, () => {
+      const b = row(m.name, simple?(failure?failureText(failure):m.id==='auto'?'Автоматический выбор модели':m.group):description, m.icon, () => {
         if (api.choose(m.id)) d.close();
       });
       b.disabled = !enabled || api.locked();
@@ -54,7 +57,7 @@ export function showExplorer(api) {
         saveScoped(scope, 'stars', [...favorites]);
         paint();
       };
-      line.append(b, star);
+      line.append(b);if(!simple)line.append(star);
       list.append(line);
     }
     if (!list.children.length) list.append(el('p', '', 'Модели не найдены.'));
@@ -66,6 +69,7 @@ export function showExplorer(api) {
   input.value = '';
   input.oninput = paint;
   const filter = $('modelStars');
+  filter.hidden=document.documentElement.dataset.interface!=='advanced';
   filter.setAttribute('aria-pressed', 'false');
   filter.onclick = () => {
     only = !only;

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-theme="dark">
+<html lang="ru" data-theme="dark" data-interface="simple" data-guest="true">
   <head>
     <meta charset="utf-8" />
     <meta
@@ -12,11 +12,11 @@
     />
     <meta name="referrer" content="no-referrer" />
     <meta name="theme-color" content="#131317" />
-    <title>Axion Workspace 5.0</title>
+    <title>Axion AI</title>
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
-    <script src="src/theme-init.js"></script>
-    <link rel="stylesheet" href="workspace.css" />
+    <script src="src/theme-init.js?v=simple-1"></script>
+    <link rel="stylesheet" href="workspace.css?v=simple-1" />
   </head>
   <body>
     <a class="skip" href="#prompt">К сообщению</a>
@@ -41,7 +41,7 @@
               чат<kbd>Alt N</kbd>
             </button>
           </nav>
-          <div class="nav-caption">Пространство</div>
+          <div class="nav-caption workspace-caption">Пространство</div>
           <nav id="workspaceNav" aria-label="Разделы"></nav>
           <div class="nav-caption">История</div>
           <nav aria-label="Организация бесед">
@@ -71,6 +71,7 @@
           tabindex="0"
         ></div>
         <div class="side-footer">
+          <button type="button" id="interfaceMode" class="nav-row" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers"/></svg><span>Расширенный режим</span></button>
           <button id="server" class="server-row">
             <i class="status-dot"></i><span id="serverText">Подключение</span
             ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#right" /></svg>
@@ -109,6 +110,7 @@
             ><span>Пространство</span><i>/</i><b id="crumb">Новый чат</b>
           </div>
           <div class="top-actions">
+            <button type="button" id="topLogin" class="primary">Войти / регистрация</button>
             <button class="model" id="exploreModels">
               <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg
               ><span>Модели</span></button
@@ -160,7 +162,7 @@
               <div class="hero-copy">
                 <div class="eyebrow" id="today"></div>
                 <h1 id="welcomeGreeting">Добро пожаловать</h1>
-                <p>С чего начнём сегодня?</p>
+                <p id="welcomeHint">С чего начнём сегодня?</p>
               </div>
             </div>
             <div id="welcomeComposer"></div>
@@ -357,6 +359,15 @@
       <input id="chatQuery" type="search" aria-label="Текст сообщения" />
       <div id="chatMatches"></div>
     </dialog>
+    <dialog id="signupDialog" aria-labelledby="signupTitle">
+      <div class="dialog-head"><h2 id="signupTitle">Начните общение с Axion</h2>
+        <button type="button" class="icon-button" data-close aria-label="Закрыть"><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x"/></svg></button>
+      </div>
+      <p>Войдите или создайте аккаунт через Google, чтобы отправить сообщение и получить ответ ИИ.</p>
+      <p class="signup-note">Ваш текст останется в черновике. После входа нажмите «Отправить» ещё раз. До входа запрос не передаётся модели.</p>
+      <button type="button" id="signupContinue" class="primary">Продолжить с Google</button>
+      <button type="button" data-close>Пока не сейчас</button>
+    </dialog>
     <dialog id="prefs" aria-labelledby="prefsTitle">
       <div class="dialog-head">
         <h2 id="prefsTitle">Настройки</h2>
@@ -546,6 +557,6 @@
     </dialog>
     <noscript>Для работы чата включите JavaScript.</noscript>
     <script src="config.js"></script>
-    <script type="module" src="app.js?v=adaptive-thinking-1"></script>
+    <script type="module" src="app.js?v=simple-1"></script>
   </body>
 </html>

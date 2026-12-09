@@ -1,4 +1,4 @@
-import {cloudIds} from './workspace/registry.js?v=adaptive-thinking-1';
+import {cloudIds,excludedOpenRouterModel} from './workspace/registry.js?v=simple-1';
 import { lease, sameTarget } from './data.js';
 import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName,routeKeySource} from './openrouter-status.js?v=3';
 const CLOUD_PATH = '/functions/v1/smart-worker';
@@ -100,7 +100,7 @@ export class Backend {
       const known = cloudIds;
       target.modelSelection = Array.isArray(info.models);
       target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : known.filter(id => id === info.model);
-      target.openrouterModels = (Array.isArray(info.openrouter_models) ? info.openrouter_models : []).filter(m=>m && typeof m.id==='string' && /^or:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(m.id) && info.models?.includes(m.id) && typeof m.name==='string' && Number.isInteger(m.max_tokens) && m.max_tokens>0 && m.max_tokens<=131072);
+      target.openrouterModels = (Array.isArray(info.openrouter_models) ? info.openrouter_models : []).filter(m=>m && typeof m.id==='string' && !excludedOpenRouterModel(m.id) && /^or:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(m.id) && info.models?.includes(m.id) && typeof m.name==='string' && Number.isInteger(m.max_tokens) && m.max_tokens>0 && m.max_tokens<=131072);
       target.routerVersion=Number(info.router_version)||0;
       target.googleThinkingLevels=Object.fromEntries(Object.entries(info.google_thinking_levels||{}).filter(([id,levels])=>known.includes(id)&&Array.isArray(levels)).map(([id,levels])=>[id,levels.filter(x=>['minimal','low','medium','high','xhigh'].includes(x))]));
       target.googleSource=keySourceName(info.google_source)?info.google_source:null;

@@ -115,6 +115,8 @@ async def run(browser_name, out):
             base = f"http://127.0.0.1:{server.server_port}/Axion_AI/"
             await page.goto(base)
             await expect(l("#localStatus")).to_have_text("Сервер выключен")
+            await expect(l("html")).to_have_attribute("data-interface","simple")
+            await l("#interfaceMode").click()
             await shot("home-desktop")
             await l("#settings").click()
             await l("#theme").select_option("light")
@@ -124,7 +126,7 @@ async def run(browser_name, out):
             await l("#theme").select_option("dark")
             await close("#prefs")
             await l("#exploreModels").click()
-            await expect(l(".explorer-row")).to_have_count(6)
+            await expect(l(".explorer-row")).to_have_count(11)
             await l(".star").nth(3).click()
             await l("#modelStars").click()
             await expect(l(".explorer-row")).to_have_count(1)
