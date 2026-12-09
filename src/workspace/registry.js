@@ -142,6 +142,7 @@ export const toolsList = [
   ['projects', 'Работа с проектами', 'archive', 'projects'],
 ];
 export const interfaceDefaults = {
+  interface:'simple',
   accent: 'violet',
   lite: 'false',
   homeTools: 'true',

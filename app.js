@@ -1,6 +1,7 @@
-import { mountWorkspace } from './src/workspace/workspace.js?v=adaptive-thinking-2';
+import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
+import { mountWorkspace } from './src/workspace/workspace.js?v=simple-1';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=3';
-import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=adaptive-thinking-2';
+import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=simple-1';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -19,7 +20,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=adaptive-thinking-2';
+import { Backend } from './src/service.js?v=simple-1';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -92,8 +93,8 @@ function advisory() {
   if (!owner()) {
     const login = button('Войти через Google', null, 'text-link');
     login.textContent = 'Войдите';
-    login.onclick = () => settings('account');
-    foot.append(login, ', чтобы отправить сообщение');
+    login.onclick = () => showSignup();
+    foot.append(login, ' или создайте аккаунт, чтобы получить ответ.');
   } else
     foot.textContent = conflict
       ? 'Сохранение приостановлено · проверьте синхронизацию'
@@ -138,9 +139,9 @@ function controls() {
   $('messages')
     .querySelectorAll('.message-actions')
     .forEach((n) => (n.inert = blocked));
-  $('send').disabled = blocked || !ready() || !($('prompt').value.trim() || files.length);
+  $('send').disabled = !composerCanSubmit({locked:blocked,owner:owner(),ready:ready(),text:$('prompt').value,attachments:files.length});
   $('send').title = !owner()
-    ? 'Войдите через Google'
+    ? 'Отправить — войти или зарегистрироваться'
     : conflict
       ? 'Сначала восстановите синхронизацию истории'
       : !chatTarget()
@@ -183,6 +184,10 @@ function controls() {
   workspace?.status();
   $('prompt').readOnly = !!busy;
   $('login').disabled = blocked || !db;
+  $('signupContinue').disabled = blocked || !db;
+  $('topLogin').disabled = blocked || !db;
+  $('topLogin').hidden = !!owner();
+  document.documentElement.dataset.guest=String(!owner());
   $('logout').disabled = blocked;
   $('import').disabled = blocked || conflict;
   $('thinking').disabled = blocked || modes.length<=1;
@@ -216,7 +221,7 @@ function updateAccount() {
   identity.firstChild.removeAttribute('id');
   $('identity').replaceChildren(identity);
   $('menuIdentity').replaceChildren(identity.cloneNode(true));
-  $('menuAuth').textContent = user ? 'Выйти' : 'Войти через Google';
+  $('menuAuth').textContent = user ? 'Выйти' : 'Войти / зарегистрироваться';
   $('login').hidden = !!user;
   $('logout').hidden = !user;
   $('syncState').textContent = loading
@@ -493,7 +498,7 @@ async function save(c, job) {
     throw e;
   }
 }
-async function loadAccount(next) {
+async function loadAccount(next, restoredDraft='') {
   const mine = ++epoch;
   accountLife.abort();
   accountLife = new AbortController();
@@ -534,7 +539,9 @@ async function loadAccount(next) {
     if (mine !== epoch) return;
     chats = loaded;
     active = chats.find((c) => !org.get(c.id)?.archived)?.id || null;
-    if (next && current()) await hydrateChats(db, next.user.id, [current()], accountLife.signal);
+    if(restoredDraft) {
+      active=null;workspace?.blank();drafts.set(null,restoredDraft);$('prompt').value=restoredDraft;
+    } else if (next && current()) await hydrateChats(db, next.user.id, [current()], accountLife.signal);
   } catch (e) {
     if (mine === epoch) {
       conflict = true;
@@ -542,8 +549,10 @@ async function loadAccount(next) {
     }
   } finally {
     if (mine === epoch) {
+      if(restoredDraft){active=null;workspace?.blank();drafts.set(null,restoredDraft);$('prompt').value=restoredDraft;}
       loading = false;
       render();
+      if(restoredDraft){notify(next?'Черновик восстановлен. Нажмите отправить, чтобы получить ответ.':'Черновик сохранён. Войдите, когда будете готовы.');$('prompt').focus();}
     }
   }
 }
@@ -871,8 +880,18 @@ async function upload(list) {
     finish(job);
   }
 }
+function showSignup(){
+  if(owner()||locked())return;
+  closeMobileSide();
+  if(!$('signupDialog').open)$('signupDialog').showModal();
+}
 async function send(options = {}) {
-  if (locked() || !ready()) return;
+  if(locked())return;
+  if(!owner()){
+    if($('prompt').value.trim())showSignup();
+    return;
+  }
+  if(!ready())return;
   const attachments = options.attachments || files.slice(),
     text =
       options.text ||
@@ -934,7 +953,7 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=adaptive-thinking-2'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=simple-1'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
@@ -1091,8 +1110,12 @@ $('menuAuth').onclick = () => {
   $('accountMenu').close();
   $(owner() ? 'logout' : 'login').click();
 };
+$('topLogin').onclick=showSignup;
+$('signupContinue').onclick=()=> $('login').click();
+$('signupDialog').addEventListener('close',()=>{if(!owner()&&!oauthBusy)$('prompt').focus();});
 $('login').onclick = async () => {
-  if (locked() || !db) return;
+  if (locked() || !db || owner()) return;
+  try {const text=$('prompt').value;if(text.trim()&&!saveGuestDraft(sessionStorage,text))notify('Черновик не удалось сохранить в браузере. Скопируйте сообщение перед входом.');} catch {}
   oauthBusy = true;
   controls();
   try {
@@ -1102,6 +1125,8 @@ $('login').onclick = async () => {
     });
     if (error) throw error;
   } catch {
+    try{clearGuestDraft(sessionStorage);}catch{}
+    if($('signupDialog').open)$('signupDialog').close();
     notify('Не удалось начать вход Google. Проверьте соединение и настройки OAuth.');
     oauthBusy = false;
     controls();
@@ -1137,6 +1162,9 @@ async function start() {
     url.hash = '';
     history.replaceState(null, '', url.pathname + url.search);
   }
+  let restoredDraft='';
+  // Only restore an explicitly saved, short-lived, same-tab guest draft after an OAuth callback.
+  try {if(code||denied)restoredDraft=takeGuestDraft(sessionStorage);else clearGuestDraft(sessionStorage);}catch{}
   let authError =
     denied === 'access_denied'
       ? 'Вход через Google отменён.'
@@ -1163,7 +1191,7 @@ async function start() {
     }
     const { data, error } = await db.auth.getSession();
     if (error) authError = 'Не удалось восстановить вход. Войдите снова.';
-    await loadAccount(data?.session || null);
+    await loadAccount(data?.session || null, (code&&!authError&&!denied&&data?.session)||!data?.session?restoredDraft:'');
     db.auth.onAuthStateChange((event, next) => {
       setTimeout(() => {
         if (!initialized || owner() !== (next?.user.id || null)) loadAccount(next);
@@ -1175,7 +1203,7 @@ async function start() {
     });
     if (authError) notify(authError);
   } catch {
-    await loadAccount(null);
+    await loadAccount(null,restoredDraft);
     notify(
       authError || 'Не удалось подключиться к Supabase. Проверьте соединение и конфигурацию сайта.',
     );

@@ -1,4 +1,4 @@
-import {cloudIds,excludedOpenRouterModel} from './workspace/registry.js?v=adaptive-thinking-2';
+import {cloudIds,excludedOpenRouterModel} from './workspace/registry.js?v=simple-1';
 import { lease, sameTarget } from './data.js';
 import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName,routeKeySource} from './openrouter-status.js?v=3';
 const CLOUD_PATH = '/functions/v1/smart-worker';

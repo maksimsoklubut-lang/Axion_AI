@@ -798,3 +798,53 @@ main {
   align-self: end;
   justify-self: start;
 }
+
+/* Simple chat-first layout. Advanced mode retains the full workspace. */
+:root[data-interface='simple'] .workspace-caption,
+:root[data-interface='simple'] .recent-grid,
+:root[data-interface='simple'] #routeStatus,
+:root[data-interface='simple'] #server,
+:root[data-interface='simple'] #sideSize,
+:root[data-interface='simple'] #exploreModels,
+:root[data-interface='simple'] #toolsButton,
+:root[data-interface='simple'] #composerProfile,
+:root[data-interface='simple'] .profile-mode,
+:root[data-interface='simple'] .composebar .vline,
+:root[data-interface='simple'] #today,
+:root[data-interface='simple'] .atlas-art,
+:root[data-interface='simple'] .hero:after,
+:root[data-interface='simple'] .breadcrumb > :not(b),
+:root[data-interface='simple'] #recentProjectSection,
+:root[data-interface='simple'] .starters h2,
+:root[data-interface='simple'] .starters small,
+:root[data-interface='simple'] .starters .starter:nth-child(n+3),
+:root[data-interface='simple'][data-guest='true'] #composerModel,
+:root[data-interface='simple'][data-guest='true'] #attach,
+:root[data-interface='simple'][data-guest='true'] #composer .mode-control {display:none!important;}
+:root[data-interface='simple'] #welcome {max-width:760px;margin-block:auto;padding-block:20px;}
+:root[data-interface='simple'] .hero {border:0;background:none;color:var(--ink);min-height:0;justify-content:center;text-align:center;padding:8px 0 20px;margin:0;}
+:root[data-interface='simple'] .hero-copy {max-width:100%;}
+:root[data-interface='simple'] .hero h1 {font-size:clamp(27px,4vw,40px);font-weight:620;letter-spacing:-.04em;margin:8px 0;}
+:root[data-interface='simple'] .hero p {color:var(--muted);font-size:14px;}
+:root[data-interface='simple'] #composer {border-radius:20px;padding:14px 14px 9px;}
+:root[data-interface='simple'] .starters {margin:12px auto 0;}
+:root[data-interface='simple'] .suggestions {display:flex;justify-content:center;flex-wrap:wrap;gap:8px;}
+:root[data-interface='simple'] .starter {min-height:36px;width:auto;display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:20px;background:var(--surface);}
+:root[data-interface='simple'] .starter-top {margin:0;}
+:root[data-interface='simple'] .starter-top > .glyph {display:none;}
+:root[data-interface='simple'] .tile-icon {width:20px;height:20px;}
+:root[data-interface='simple'] .starter strong {font-size:12px;}
+:root[data-interface='simple'] #send, :root[data-interface='simple'] #stop {margin-left:auto;}
+:root[data-interface='simple'] .chat-actions {padding-block:3px;}
+:root[data-interface='simple'] #interfaceMode {color:var(--muted);}
+#topLogin {font-size:12px;padding:8px 12px;border-radius:8px;background:var(--accent-fill);color:var(--accent-ink);white-space:nowrap;}
+#signupDialog {max-width:min(420px,calc(100vw - 28px));}
+#signupDialog p {line-height:1.55;}
+#signupDialog > button {display:block;width:100%;margin-top:9px;min-height:42px;}
+#signupDialog .signup-note {color:var(--muted);font-size:12px;}
+@media(max-width:600px){
+  :root[data-interface='simple'] #welcome {padding-block:12px;}
+  :root[data-interface='simple'] #composer {padding:10px;}
+  :root[data-interface='simple'] .composebar {gap:6px;}
+  #topLogin {font-size:11px;padding:7px 8px;}
+}

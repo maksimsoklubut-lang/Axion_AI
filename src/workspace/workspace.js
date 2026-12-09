@@ -1,6 +1,6 @@
 import { $, el, icon, button, preference, setPreference, notify } from '../ui.js';
 import { closeMobileSide } from '../shell.js';
-import { sections, toolsList, modelName } from './registry.js?v=adaptive-thinking-2';
+import { sections, toolsList, modelName } from './registry.js?v=simple-1';
 import { action, heading, row, empty, readScoped } from './components.js';
 
 const loaders = {
@@ -21,6 +21,21 @@ export function mountWorkspace(api) {
     revision = 0,
     lastEpoch = -1,
     projectId = null;
+  const simple=()=>document.documentElement.dataset.interface!=='advanced';
+  const basic=new Set(['home','chats','community']);
+  function syncMode(){
+    const advanced=!simple();
+    document.documentElement.dataset.interface=advanced?'advanced':'simple';
+    $('interfaceMode').setAttribute('aria-pressed',String(advanced));
+    $('interfaceMode').querySelector('span').textContent=advanced?'Простой режим':'Расширенный режим';
+    for(const b of nav.querySelectorAll('[data-route]'))b.hidden=!advanced&&!basic.has(b.dataset.route)&&b.dataset.route!==section;
+  }
+  $('interfaceMode').onclick=()=>{
+    if(api.locked())return;
+    const value=simple()?'advanced':'simple';
+    setPreference('interface',value);document.documentElement.dataset.interface=value;
+    syncMode();draw();
+  };
   const resolve = () => sections.find(([key]) => location.hash === '#/' + key)?.[0];
   const setHash = (key) =>
     history.replaceState(null, '', location.pathname + location.search + '#/' + key);
@@ -30,7 +45,7 @@ export function mountWorkspace(api) {
     async explore() {
       const epoch = api.epoch();
       try {
-        const { showExplorer } = await import('./explorer.js?v=adaptive-thinking-2');
+        const { showExplorer } = await import('./explorer.js?v=simple-1');
         if (api.epoch() === epoch && !$('explorer').open) showExplorer(api);
       } catch {
         notify('Не удалось загрузить список моделей.');
@@ -58,6 +73,8 @@ export function mountWorkspace(api) {
     $('welcomeGreeting').textContent = api.name()
       ? 'Здравствуйте, ' + api.name().split(/\s/)[0]
       : 'Добро пожаловать';
+    if(simple())$('welcomeGreeting').textContent='Чем могу помочь?';
+    $('welcomeHint').textContent=simple()?(api.owner()?'Задайте вопрос или начните новый диалог.':'Напишите вопрос. Для ответа потребуется аккаунт.'):'С чего начнём сегодня?';
     $('today').textContent = new Intl.DateTimeFormat('ru', {
       day: 'numeric',
       month: 'long',
@@ -97,6 +114,7 @@ export function mountWorkspace(api) {
       homeScreen = section === 'home';
     const meta = sections.find(([key]) => key === section);
     layout.dataset.section = section;
+    syncMode();
     nav
       .querySelectorAll('button')
       .forEach((b) =>
@@ -254,9 +272,9 @@ export function mountWorkspace(api) {
   };
   async function loadPreferences() {
     try {
-      const { initPreferences } = await import('./preferences.js');
+      const { initPreferences } = await import('./preferences.js?v=simple-1');
       initPreferences(extended, () => {
-        if (section === 'home') home();
+        syncMode();if (section === 'home') home();
       });
     } catch {
       $('prefs').addEventListener('workspace-settings', loadPreferences, { once: true });
@@ -330,7 +348,8 @@ export function mountWorkspace(api) {
             : api.owner()
               ? 'Нет подтверждения'
               : 'Требуется вход';
-      $('composerModelName').textContent = modelName(api.model(), route) || 'Auto';
+      $('composerModelName').textContent = api.model()==='auto'&&simple()?'Авто':modelName(api.model(), route) || 'Auto';
+    $('interfaceMode').disabled=api.locked();
       $('composerModel').disabled = api.locked();
       $('toolsButton').disabled = api.locked();
     },
