@@ -1,4 +1,4 @@
--- Independent Z.ai guard; does not replace existing Google quota RPC.
+-- Independent Z.ai quota (500 attempts/user/24h). No application concurrency cap; safe to rerun.
 begin;
 create table if not exists public.axion_zai_usage (
   request_id uuid primary key,
@@ -18,12 +18,11 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(4276810532::bigint);
   t := clock_timestamp();
   delete from public.axion_zai_usage where created_at < t - interval '2 days';
-  if exists (select 1 from public.axion_zai_usage where lease_until > t) then return 'concurrency_limit'; end if;
-  if (select count(*) from public.axion_zai_usage where user_id=p_user and created_at > t - interval '24 hours') >= 100
+  if (select count(*) from public.axion_zai_usage where user_id=p_user and created_at > t - interval '24 hours') >= 500
     or (select count(*) from public.axion_zai_usage where user_id=p_user and created_at > t - interval '1 minute') >= 10
     then return 'user_quota'; end if;
-  insert into public.axion_zai_usage(request_id,user_id,created_at,lease_until)
-    values(p_request,p_user,t,t+interval '120 seconds');
+  insert into public.axion_zai_usage(request_id,user_id,created_at)
+    values(p_request,p_user,t);
   return 'ok';
 end;
 $$;

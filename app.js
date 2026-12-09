@@ -15,7 +15,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=cloud-glm-5';
+import { Backend } from './src/service.js?v=cloud-glm-51';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -855,7 +855,7 @@ async function send(options = {}) {
       web_mode: $('search').value,
       max_new_tokens: Math.min(
         Math.max(64, Number($('budget').value) || 32000),
-        target.max_tokens || 131072,
+        cloudModel?.startsWith('glm-') ? 131072 : target.max_tokens || 131072,
       ),
       intelligence_profile: $('profile').value,
       self_verify: $('verify').checked,

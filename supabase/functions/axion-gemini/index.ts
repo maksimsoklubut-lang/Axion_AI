@@ -99,16 +99,6 @@ Deno.serve(async (req) => {
     if (model.startsWith('gemma-') && estimate > 14400)
       return json({ error: 'model_context_limit' }, 400);
     const requestId = crypto.randomUUID();
-    const rpcHeaders = { apikey: admin, Authorization: 'Bearer ' + admin, 'Content-Type': 'application/json' };
-    const release = async () => {
-      if (!isZai) return;
-      try {
-        await fetch(base + '/rest/v1/rpc/axion_zai_release', {
-          method: 'POST', headers: rpcHeaders, body: JSON.stringify({ p_request: requestId }),
-          signal: AbortSignal.timeout(5000),
-        });
-      } catch { /* lease expires automatically */ }
-    };
     const reserve = await fetch(base + '/rest/v1/rpc/' + (isZai ? 'axion_zai_reserve' : 'axion_cloud_reserve'), {
       method: 'POST',
       headers: { apikey: admin, Authorization: 'Bearer ' + admin, 'Content-Type': 'application/json' },
@@ -122,11 +112,12 @@ Deno.serve(async (req) => {
       if (['user_quota', 'global_quota', 'model_quota', 'concurrency_limit'].includes(decision)) return json({ error: decision }, 429);
       return json({ error: 'quota_unavailable' }, 503);
     }
-    const max = Math.min(4096, Math.max(64, Number(payload.max_new_tokens) || 4096));
+    const cap = isZai ? 131072 : 4096;
+    const max = Math.min(cap, Math.max(64, Number(payload.max_new_tokens) || cap));
     const contents = input.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const start = Date.now();
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), 95000);
+    const timer = setTimeout(() => abort.abort(), isZai ? 135000 : 95000);
     req.signal.addEventListener('abort', () => abort.abort(), { once: true });
     let upstream: Response;
     try {
@@ -147,10 +138,10 @@ Deno.serve(async (req) => {
         }),
         signal: abort.signal,
       });
-    } catch { clearTimeout(timer); await release(); return json({ error: 'upstream_unavailable' }, 502); }
+    } catch { clearTimeout(timer); return json({ error: 'upstream_unavailable' }, 502); }
     if (!upstream.ok || !upstream.body) {
       clearTimeout(timer); await upstream.body?.cancel().catch(() => {});
-      await release();
+     
       return json({ error: isZai ? 'zai_error' : 'gemini_error' }, upstream.status === 429 ? 429 : 502);
     }
     const reader = upstream.body.getReader(), enc = new TextEncoder(), dec = new TextDecoder();
@@ -167,12 +158,12 @@ Deno.serve(async (req) => {
             const c = e.choices?.[0], d = c?.delta;
             if (typeof d?.reasoning_content === 'string' && d.reasoning_content) {
               reason += d.reasoning_content;
-              if (reason.length > 1000000) throw Error('size');
+              if (reason.length > 8000000) throw Error('size');
               emit({ type: 'delta', reason: d.reasoning_content });
             }
             if (typeof d?.content === 'string' && d.content) {
               content += d.content;
-              if (content.length > 1000000) throw Error('size');
+              if (content.length > 8000000) throw Error('size');
               emit({ type: 'delta', content: d.content });
             }
             if (c?.finish_reason) finish = c.finish_reason;
@@ -205,9 +196,9 @@ Deno.serve(async (req) => {
           emit({ type: 'done', content, reason, tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai ? 'stop' : 'STOP'), artifacts: [], model });
           controller.close();
         } catch { try { emit({ type: 'error' }); controller.close(); } catch { /* disconnected */ } }
-        finally { clearTimeout(timer); await reader.cancel().catch(() => {}); await release(); }
+        finally { clearTimeout(timer); await reader.cancel().catch(() => {}); }
       },
-      async cancel() { clearTimeout(timer); abort.abort(); await reader.cancel().catch(() => {}); await release(); }
+      async cancel() { clearTimeout(timer); abort.abort(); await reader.cancel().catch(() => {}); }
     });
     return new Response(stream, { headers: { ...cors, 'Content-Type': 'application/x-ndjson; charset=utf-8' } });
   } catch { return json({ error: 'cloud_unavailable' }, 503); }
