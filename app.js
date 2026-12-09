@@ -90,7 +90,7 @@ function advisory() {
     foot.textContent = conflict
       ? 'Сохранение приостановлено · проверьте синхронизацию'
       : chatTarget()?.provider === 'gemini'
-        ? 'Облачный текстовый режим · контекст передаётся Google'
+        ? 'Облачный текстовый режим · контекст передаётся выбранному провайдеру'
         : !live()
           ? 'Сервер недоступен · история доступна'
           : 'Проверяйте важную информацию';
@@ -205,12 +205,12 @@ function updateServer(moved = false) {
   const state = service?.state || 'connecting',
     target = service?.target;
   const cloud = chatTarget()?.provider === 'gemini';
-  const label = cloud ? 'Google AI · облако' : service?.label || 'Подключение';
+  const label = cloud ? 'Axion Cloud' : service?.label || 'Подключение';
   $('server').dataset.state = cloud ? 'online' : state;
   $('serverText').textContent = label;
   const d = $('diagnostics');
   d.replaceChildren(el('p', '', label));
-  if (cloud) d.append(el('p', '', 'Kaggle выключен. Облачные модели Google · только текст, без веб-поиска и файлов.'));
+  if (cloud) d.append(el('p', '', 'Kaggle выключен. Облачные модели Google и Z.ai (если подключён) · только текст, без веб-поиска и файлов.'));
   else if (!target && service?.cloudDiagnostic?.()) d.append(el('p', '', service.cloudDiagnostic()));
   if (target) {
     d.append(
