@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canSelect, cloudIds, modelName, models, cloudRequestModel, outputCap, explorerModels, supportsThinking } from '../src/workspace/registry.js';
+import { canSelect, cloudIds, modelName, models, cloudRequestModel, outputCap, explorerModels, supportsThinking, advancedGoogleIds, isAdvancedGoogle } from '../src/workspace/registry.js';
 import { Backend } from '../src/service.js';
 
 test('model catalog distinguishes known models from confirmed execution routes', () => {
-  assert.equal(new Set(models.map((model) => model.id)).size, 7);
+  assert.equal(new Set(models.map((model) => model.id)).size, 11);
   assert.equal(canSelect('auto', null), true);
   assert.equal(canSelect('local', null), false);
   assert.equal(canSelect('local', { provider: 'kaggle' }), true);
@@ -65,4 +65,16 @@ test('OpenRouter catalog and output limits depend on server route',()=>{
   assert.equal(supportsThinking(id,route),true);
   assert.equal(modelName(id,route),m.name);
   assert.equal(explorerModels(null).some(x=>x.id===id),false);
+});
+
+test('advanced Google models require a confirmed route and keep the existing output cap',()=>{
+  assert.equal(advancedGoogleIds.length,4);
+  for(const id of advancedGoogleIds) {
+    assert.equal(isAdvancedGoogle(id),true);
+    assert.ok(modelName(id));
+    assert.equal(canSelect(id,{provider:'gemini',models:[]}),false);
+    assert.equal(canSelect(id,{provider:'gemini',models:[id]}),true);
+    assert.equal(outputCap(id,{max_tokens:4096}),4096);
+  }
+  assert.equal(isAdvancedGoogle('gemini-3.5-flash-lite'),false);
 });

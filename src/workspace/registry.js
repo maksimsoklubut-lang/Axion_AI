@@ -14,6 +14,34 @@ export const models = [
     description: 'Локальный чат с рассуждениями, поиском и вложениями.',
   },
   {
+    id: 'gemini-3-flash-preview',
+    name: 'Gemini 3 Flash Preview',
+    group: 'Google · Gemini',
+    icon: 'spark',
+    description: 'Предыдущая Preview-модель; доступность зависит от проекта. Возможны расходы. Требуется разрешение на новые модели.',
+  },
+  {
+    id: 'gemini-3.6-flash',
+    name: 'Gemini 3.6 Flash',
+    group: 'Google · Gemini',
+    icon: 'spark',
+    description: 'Программирование и многошаговые задачи. Возможны расходы. Требуется разрешение на новые модели.',
+  },
+  {
+    id: 'gemini-3.8-flash',
+    name: 'Gemini 3.8 Flash',
+    group: 'Google · Gemini',
+    icon: 'spark',
+    description: 'Продвинутое программирование и сложные задачи. Возможны расходы. Требуется разрешение на новые модели.',
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen',
+    group: 'Google · Gemini',
+    icon: 'spark',
+    description: 'Новое поколение Gemini для быстрых и сложных задач. Возможны расходы. Требуется разрешение на новые модели.',
+  },
+  {
     id: 'gemini-3.5-flash-lite',
     name: 'Gemini 3.5 Flash-Lite',
     group: 'Google · Gemini',
@@ -49,6 +77,8 @@ export const models = [
     description: 'Бесплатная облачная модель GLM с переключаемым Thinking; до 128K токенов вывода по настройкам сервера.',
   },
 ];
+export const advancedGoogleIds = ['gemini-3-flash-preview','gemini-3.6-flash','gemini-3.8-flash','gemini-4-hydrogen'];
+export function isAdvancedGoogle(id) { return advancedGoogleIds.includes(id); }
 export const cloudIds = models.filter((m) => m.id !== 'local' && m.id !== 'auto').map((m) => m.id);
 export const modelName = (id, route) => models.find((m) => m.id === (id === 'glm-4.7-flash-thinking' ? 'glm-4.7-flash' : id))?.name || route?.openrouterModels?.find(m=>m.id===id)?.name || (typeof id==='string' && id.startsWith('or:') ? id.slice(3) : undefined);
 export function explorerModels(route) {

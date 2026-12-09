@@ -1,6 +1,6 @@
-import {cloudIds} from './workspace/registry.js?v=community-2';
+import {cloudIds} from './workspace/registry.js?v=community-3-models';
 import { lease, sameTarget } from './data.js';
-import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName} from './openrouter-status.js?v=2';
+import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName,routeKeySource} from './openrouter-status.js?v=3';
 const CLOUD_PATH = '/functions/v1/smart-worker';
 const labels = {
   connecting: 'Подключение',
@@ -101,6 +101,9 @@ export class Backend {
       target.modelSelection = Array.isArray(info.models);
       target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : known.filter(id => id === info.model);
       target.openrouterModels = (Array.isArray(info.openrouter_models) ? info.openrouter_models : []).filter(m=>m && typeof m.id==='string' && /^or:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(m.id) && info.models?.includes(m.id) && typeof m.name==='string' && Number.isInteger(m.max_tokens) && m.max_tokens>0 && m.max_tokens<=131072);
+      target.googleSource=keySourceName(info.google_source)?info.google_source:null;
+      target.googleSources=Array.isArray(info.google_sources)?info.google_sources.filter(keySourceName):[];
+      target.googleManaged=info.google_managed===true;
       target.openrouterSource = ['personal','community','server'].includes(info.openrouter_source) ? info.openrouter_source : null;
       target.openrouterSources = Array.isArray(info.openrouter_sources) ? [...new Set(info.openrouter_sources.filter(keySourceName))] : target.openrouterSource ? [target.openrouterSource] : [];
       if (target.openrouterSource) target.models.push(...target.openrouterModels.map(m=>m.id));
@@ -119,38 +122,42 @@ export class Backend {
       }
     }
   }
-  async community(action, values = {}, signal) {
+  async community(action, values = {}, signal, provider='openrouter') {
+    if(!['openrouter','google'].includes(provider))throw Error('Неизвестный провайдер.');
     const context = this.account();
+    if(provider==='google' && action && !(this.googleManagement?.owner===context.owner && this.googleManagement?.epoch===context.epoch))throw Error('Обновите серверную функцию до router v9.');
     const valid = () => context.owner && this.account().owner === context.owner && this.account().epoch === context.epoch;
     const base = new URL(this.config.supabaseUrl);
     if (!valid() || base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co') || base.username || base.password || base.port || base.pathname !== '/') throw Error('Требуется вход.');
     const {data,error} = await this.db.auth.getSession();
     if (error || !valid() || data.session?.user.id !== context.owner) throw Error('Войдите снова.');
     signal?.throwIfAborted();
-    const response = await fetch(base.origin+CLOUD_PATH+'?community=1',{
+    const response = await fetch(base.origin+CLOUD_PATH+(provider==='google'?'?community=google':'?community=1'),{
       method:action?'POST':'GET',headers:{Authorization:'Bearer '+data.session.access_token,apikey:this.config.publishableKey,'Content-Type':'application/json'},
       ...(action?{body:JSON.stringify({action,...values})}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000),
       credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'
     });
     if (!valid()) {await response.body?.cancel();throw Error('Аккаунт изменился.');}
     const result=await response.json().catch(()=>({}));
-    if (!response.ok || !Object.hasOwn(result,'key')) throw Error(result.error==='invalid_key' || result.error==='key_validation_failed'?'Ключ не подтверждён OpenRouter.':'Community Keys недоступен (HTTP '+response.status+').');
+    if(provider==='google' && response.ok && !Object.hasOwn(result,'google_sources'))return {key:null,enabled:false,google_sources:[],google_source:null,community_enabled:false};
+    if (!response.ok || !Object.hasOwn(result,'key')) throw Error(result.error==='invalid_key' || result.error==='key_validation_failed'?'Ключ не подтверждён '+(provider==='google'?'Google.':'OpenRouter.'):'Community Keys недоступен (HTTP '+response.status+').');
     if (!valid()) throw Error('Аккаунт изменился.');
+    if(provider==='google' && result.enabled && Object.hasOwn(result,'google_sources'))this.googleManagement={owner:context.owner,epoch:context.epoch};
     if (action) {this.orFailures=[];this.cloud=null;void this.refreshCloud(true);}
     return result;
   }
   openrouterFailure(model, target=this.cloudLive()) {
     const context=this.account();
-    const matching=(this.orFailures || []).filter(f=>f.owner===context.owner && f.epoch===context.epoch && appliesToFailure(f,model,target?.openrouterSource));
-    return matching.find(f=>activeBackoff(f,model,target?.openrouterSource)) || matching[0] || null;
+    const matching=(this.orFailures || []).filter(f=>f.owner===context.owner && f.epoch===context.epoch && appliesToFailure(f,model,routeKeySource(model,target)));
+    return matching.find(f=>activeBackoff(f,model,routeKeySource(model,target))) || matching[0] || null;
   }
   openrouterBackoff(model,target=this.cloudLive()) {
     const f=this.openrouterFailure(model,target);
-    return activeBackoff(f,model,target?.openrouterSource) ? f : null;
+    return activeBackoff(f,model,routeKeySource(model,target)) ? f : null;
   }
   recordOpenrouterFailure(status,data,model,target) {
     const context=this.account();
-    const f=parseOpenRouterFailure(status,data,model,target?.openrouterSource);
+    const f=parseOpenRouterFailure(status,data,model,routeKeySource(model,target));
     if(!f || !context.owner)return null;
     const old=(this.orFailures||[]).filter(x=>x.owner===context.owner && x.epoch===context.epoch && !(x.source===f.source && x.model===f.model));
     this.orFailures=[{...f,owner:context.owner,epoch:context.epoch},...old].slice(0,40);
@@ -158,7 +165,7 @@ export class Backend {
   }
   clearOpenrouterFailure(model,target) {
     const context=this.account();
-    this.orFailures=(this.orFailures||[]).filter(f=>!(f.owner===context.owner && f.epoch===context.epoch && appliesToFailure(f,model,target?.openrouterSource)));
+    this.orFailures=(this.orFailures||[]).filter(f=>!(f.owner===context.owner && f.epoch===context.epoch && appliesToFailure(f,model,routeKeySource(model,target))));
   }
   async cloudApi(path, options, target) {
     const context = this.account();
@@ -190,7 +197,7 @@ export class Backend {
       const f=this.recordOpenrouterFailure?.(response.status,result,requestedModel,target);
       if(f)throw Error(failureText(f));
       if(result.error==='key_source_changed')void this.refreshCloud(true);
-      throw Error(result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
+      throw Error(result.error === 'google_advanced_not_allowed' ? 'Новые Gemini не разрешены для текущего ключа. Проверьте Community Keys и настройки сервера.' : result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
         result.error === 'model_context_limit' ? 'Контекст слишком длинный для выбранной модели. Сократите историю.' :
         response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :
