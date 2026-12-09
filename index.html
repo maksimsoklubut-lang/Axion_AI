@@ -16,7 +16,7 @@
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
     <script src="src/theme-init.js?v=simple-1"></script>
-    <link rel="stylesheet" href="workspace.css?v=simple-1" />
+    <link rel="stylesheet" href="workspace.css?v=guest-gemma-1" />
   </head>
   <body>
     <a class="skip" href="#prompt">К сообщению</a>
@@ -363,7 +363,7 @@
       <div class="dialog-head"><h2 id="signupTitle">Начните общение с Axion</h2>
         <button type="button" class="icon-button" data-close aria-label="Закрыть"><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x"/></svg></button>
       </div>
-      <p>Войдите или создайте аккаунт через Google, чтобы отправить сообщение и получить ответ ИИ.</p>
+      <p>Gemma 4 доступна без регистрации, когда гостевой режим включён. Для остальных моделей войдите или создайте аккаунт через Google.</p>
       <p class="signup-note">Ваш текст останется в черновике. После входа нажмите «Отправить» ещё раз. До входа запрос не передаётся модели.</p>
       <button type="button" id="signupContinue" class="primary">Продолжить с Google</button>
       <button type="button" data-close>Пока не сейчас</button>
@@ -557,6 +557,6 @@
     </dialog>
     <noscript>Для работы чата включите JavaScript.</noscript>
     <script src="config.js"></script>
-    <script type="module" src="app.js?v=nvidia-1"></script>
+    <script type="module" src="app.js?v=guest-gemma-1"></script>
   </body>
 </html>

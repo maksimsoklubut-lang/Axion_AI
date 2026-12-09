@@ -1,7 +1,8 @@
-import {cloudIds,excludedOpenRouterModel} from './workspace/registry.js?v=nvidia-1';
+import {cloudIds,excludedOpenRouterModel,GUEST_GEMMA_IDS,isGuestGemma} from './workspace/registry.js?v=guest-gemma-1';
 import { lease, sameTarget } from './data.js';
 import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName,routeKeySource} from './openrouter-status.js?v=4';
 const CLOUD_PATH = '/functions/v1/smart-worker';
+const GUEST_PATH='/functions/v1/guest-gemma';
 const labels = {
   connecting: 'Подключение',
   offline: 'Сервер выключен',
@@ -37,12 +38,17 @@ export class Backend {
       this.cloud.epoch === context.epoch && this.cloud.expires > Date.now()
       ? this.cloud.target : null;
   }
+  guestLive(){
+    const c=this.account();return !c.owner&&this.guestCloud?.epoch===c.epoch&&this.guestCloud.expires>Date.now()?this.guestCloud.target:null;
+  }
   chatTarget() {
+    if(!this.account().owner)return this.guestLive();
     const local = this.live();
     return local ? (this.state === 'online' ? local : null) : this.cloudLive();
   }
   async refreshCloud(force = false) {
     const context = this.account();
+    if(!context.owner)return this.refreshGuest(force);
     // Reuse a recently verified cloud route; avoid an Edge Function call every heartbeat.
     if (!force && !this.live() && this.cloudLive() && this.cloud.expires - Date.now() > 60000) return;
     if (!force && !this.live() && this.cloudProbe?.owner === context.owner &&
@@ -126,6 +132,43 @@ export class Backend {
         this.changed(false);
       }
     }
+  }
+  async refreshGuest(force=false){
+    const c=this.account();
+    if(c.owner)return;
+    if(!force&&this.guestProbe?.epoch===c.epoch&&this.guestProbe.until>Date.now())return;
+    if(!force&&this.guestLive()&&this.guestCloud.expires-Date.now()>60000)return;
+    const seq=(this.guestSeq||0)+1;this.guestSeq=seq;
+    const valid=()=>seq===this.guestSeq&&!this.account().owner&&this.account().epoch===c.epoch;
+    this.guestProbe={epoch:c.epoch,until:Date.now()+30000};
+    try{
+      const base=new URL(this.config.supabaseUrl);
+      if(base.protocol!=='https:'||!base.hostname.endsWith('.supabase.co')||base.username||base.password||base.port||base.pathname!=='/')throw Error();
+      const url=base.origin+GUEST_PATH;
+      const response=await fetch(url,{headers:{apikey:this.config.publishableKey},cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8000)});
+      const info=await response.json();
+      const models=GUEST_GEMMA_IDS.filter(id=>info.models?.includes(id));
+      if(!response.ok||info.guest!==true||info.available!==true||!models.length)throw Error();
+      if(valid()){
+        this.guestCloud={epoch:c.epoch,expires:Date.now()+120000,target:{guest:true,provider:'gemini',instance:'axion-guest-gemma',base:url,models,modelSelection:true,max_tokens:2048,vision:false,googleThinkingLevels:Object.fromEntries(models.map(id=>[id,['minimal','high']]))}};
+        this.changed(false);
+      }
+    }catch{if(valid()){this.guestCloud=null;this.changed(false);}}
+  }
+  async guestApi(path,options,target){
+    const c=this.account(),base=new URL(this.config.supabaseUrl);
+    const valid=()=>!this.account().owner&&this.account().epoch===c.epoch&&sameTarget(this.guestLive(),target);
+    if(c.owner||path!=='/api/chat'||options.method!=='POST'||!valid()||target.base!==base.origin+GUEST_PATH)throw Error('Гостевой режим недоступен.');
+    const payload=JSON.parse(options.body||'{}');
+    if(!isGuestGemma(payload.cloud_model)||!target.models.includes(payload.cloud_model)||payload.guest_consent!==true)throw Error('Для этой модели войдите в аккаунт.');
+    options.signal?.throwIfAborted();
+    const response=await fetch(target.base,{...options,headers:{apikey:this.config.publishableKey,'Content-Type':'application/json'},body:JSON.stringify({cloud_model:payload.cloud_model,messages:payload.messages,guest_consent:true,reasoning_effort:payload.reasoning_effort,max_new_tokens:payload.max_new_tokens}),credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'});
+    if(!valid()){await response.body?.cancel();throw Error('Режим доступа изменился.');}
+    if(!response.ok){
+      const e=await response.json().catch(()=>({}));
+      throw Error(response.status===429?'Общий гостевой лимит исчерпан. Попробуйте позже или войдите в аккаунт.':e.error==='context_limit'?'Слишком длинная история. Начните новый чат.':e.error==='guest_disabled'?'Гостевой режим временно отключён.':'Гостевая Gemma недоступна (HTTP '+response.status+').');
+    }
+    return response;
   }
   async community(action, values = {}, signal, provider='openrouter') {
     if(!['openrouter','google'].includes(provider))throw Error('Неизвестный провайдер.');
@@ -275,6 +318,7 @@ export class Backend {
     }
   }
   async api(path, options = {}, target = this.target) {
+    if(target?.guest)return this.guestApi(path,options,target);
     if (target?.provider === 'gemini') return this.cloudApi(path, options, target);
     const context = this.account();
     const valid = () =>

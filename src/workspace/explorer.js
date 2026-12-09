@@ -1,5 +1,5 @@
 import { $, el, icon } from '../ui.js';
-import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=nvidia-1';
+import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=guest-gemma-1';
 import {keySourceName,failureText,activeBackoff,keyProvider,routeKeySource} from '../openrouter-status.js?v=4';
 import { row, readScoped, saveScoped } from './components.js';
 export function showExplorer(api) {
@@ -18,7 +18,8 @@ export function showExplorer(api) {
     const simple=document.documentElement.dataset.interface!=='advanced';
     const all=explorerModels(route);
     for (const m of all) {
-      if(simple&&route&&!canSelect(m.id,route))continue;
+      if(!api.owner()&&m.id==='auto')continue;
+      if(simple&&api.owner()&&route&&!canSelect(m.id,route))continue;
       if (
         (only && !favorites.has(m.id)) ||
         !(m.name + ' ' + m.group).toLowerCase().includes(input.value.toLowerCase())
@@ -31,11 +32,12 @@ export function showExplorer(api) {
         if(!simple&&group==='NVIDIA NIM · Test')list.append(el('p','','Серверный ключ · только разрешённые разработчики и тестеры · доступность модели проверяется при запросе.'));
         if(!simple&&group==='OpenRouter · Free')list.append(el('p','', 'Источник: '+(keySourceName(route?.openrouterSource)||'не подтверждён')+' · доступные по настройкам: '+(route?.openrouterSources||[]).map(keySourceName).filter(Boolean).join(', ')+' · квота проверяется при запросе.'));
       }
+      const requiresLogin=!api.owner()&&!['gemma-4-26b-a4b-it','gemma-4-31b-it'].includes(m.id);
       const enabled = canSelect(m.id, route),
         line = el('div', 'explorer-row');
       const failure=keyProvider(m.id)?api.openrouterFailure?.(m.id,route):null;
       const detail = activeBackoff(failure,m.id,routeKeySource(m.id,route)) ? 'Пауза' :
-        m.id === 'auto' ? 'Автоматический выбор' : enabled ? 'Доступна' : 'Нет подключения';
+        requiresLogin?'Требуется вход':m.id === 'auto' ? 'Автоматический выбор' : enabled ? (!api.owner()?'Без регистрации':'Доступна') : 'Нет подключения';
       const usage = records.filter((r) => r.status === 'done' && r.model === m.id).length;
       const description =
         m.description + (enabled && m.id!=='auto' ? ' · Thinking: '+thinkingModes(m.id,route).map(x=>THINKING_LABELS[x]).join('/') : '') + (failure ? ' · '+failureText(failure) : '') +
@@ -44,7 +46,7 @@ export function showExplorer(api) {
       const b = row(m.name, simple?(failure?failureText(failure):m.id==='auto'?'Автоматический выбор модели':m.group):description, m.icon, () => {
         if (api.choose(m.id)) d.close();
       });
-      b.disabled = !enabled || api.locked();
+      b.disabled = (!enabled&&!requiresLogin) || api.locked();
       b.setAttribute('aria-pressed', String(m.id === api.model()));
       const tag = el('span', 'model-state', m.id === api.model() ? 'Выбрана' : detail);
       b.append(tag);

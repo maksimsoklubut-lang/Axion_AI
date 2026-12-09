@@ -818,7 +818,6 @@ main {
 :root[data-interface='simple'] .starters h2,
 :root[data-interface='simple'] .starters small,
 :root[data-interface='simple'] .starters .starter:nth-child(n+3),
-:root[data-interface='simple'][data-guest='true'] #composerModel,
 :root[data-interface='simple'][data-guest='true'] #attach,
 :root[data-interface='simple'][data-guest='true'] #composer .mode-control {display:none!important;}
 :root[data-interface='simple'] #welcome {max-width:760px;margin-block:auto;padding-block:20px;}

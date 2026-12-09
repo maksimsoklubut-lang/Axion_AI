@@ -1,4 +1,4 @@
-import { modelName } from './workspace/registry.js?v=nvidia-1';
+import { modelName } from './workspace/registry.js?v=guest-gemma-1';
 import { keySourceName, failureText, keyProvider } from './openrouter-status.js?v=4';
 import { el, preference } from './ui.js';
 import {

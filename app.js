@@ -1,7 +1,7 @@
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
-import { mountWorkspace } from './src/workspace/workspace.js?v=nvidia-1';
+import { mountWorkspace } from './src/workspace/workspace.js?v=guest-gemma-1';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=4';
-import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=nvidia-1';
+import { isGuestGemma,GUEST_GEMMA_IDS,canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=guest-gemma-1';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -20,7 +20,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=nvidia-1';
+import { Backend } from './src/service.js?v=guest-gemma-1';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -61,7 +61,7 @@ let workspace,
   selectedModel = 'auto';
 const routeTarget = () => service?.chatTarget();
 const chatTarget = () => (canSelect(selectedModel, routeTarget()) ? routeTarget() : null);
-const ready = () => !!owner() && !!chatTarget() && !conflict;
+const ready = () => !!chatTarget() && (!!owner() || (chatTarget()?.guest===true&&isGuestGemma(selectedModel))) && !conflict;
 const localReady = () => ready() && chatTarget()?.provider !== 'gemini';
 let cloudConsentEpoch = -1;
 let thinkingScope='', thinkingChoice=new Map();
@@ -94,7 +94,8 @@ function advisory() {
     const login = button('Войти через Google', null, 'text-link');
     login.textContent = 'Войдите';
     login.onclick = () => showSignup();
-    foot.append(login, ' или создайте аккаунт, чтобы получить ответ.');
+    if(routeTarget()?.guest)foot.append('Gemma 4 без регистрации · история в браузере · ',login,' для остальных моделей');
+    else foot.append('Гостевая Gemma пока недоступна · ',login,' для остальных моделей');
   } else
     foot.textContent = conflict
       ? 'Сохранение приостановлено · проверьте синхронизацию'
@@ -141,7 +142,7 @@ function controls() {
     .forEach((n) => (n.inert = blocked));
   $('send').disabled = !composerCanSubmit({locked:blocked,owner:owner(),ready:ready(),text:$('prompt').value,attachments:files.length});
   $('send').title = !owner()
-    ? 'Отправить — войти или зарегистрироваться'
+    ? (routeTarget()?.guest&&isGuestGemma(selectedModel)?'Отправить в Gemma 4':'Гостевой чат недоступен — войти')
     : conflict
       ? 'Сначала восстановите синхронизацию истории'
       : !chatTarget()
@@ -509,7 +510,7 @@ async function loadAccount(next, restoredDraft='') {
   clearFiles();
   service?.resetScope();
   session = next;
-  selectedModel = 'auto';
+  selectedModel = next?'auto':GUEST_GEMMA_IDS[0];
   cloudConsentEpoch = -1;
   void service?.refreshCloud();
   initialized = true;
@@ -885,9 +886,10 @@ function showSignup(){
 }
 async function send(options = {}) {
   if(locked())return;
-  if(!owner()){
-    if($('prompt').value.trim())showSignup();
-    return;
+  if(!owner()&&!ready()){
+    if(!$('prompt').value.trim())return;
+    if(isGuestGemma(selectedModel)&&routeTarget()?.guest){notify('Гостевая модель недоступна. Начните новый чат или войдите.');return;}
+    showSignup();return;
   }
   if(!ready())return;
   const attachments = options.attachments || files.slice(),
@@ -903,7 +905,7 @@ async function send(options = {}) {
       notify('Облачный режим не поддерживает вложения.');
       return;
     }
-    if (cloudConsentEpoch !== epoch && !selectedModel.startsWith('or:') && !selectedModel.startsWith('nv:')) {
+    if (!target.guest && cloudConsentEpoch !== epoch && !selectedModel.startsWith('or:') && !selectedModel.startsWith('nv:')) {
       if (
         !window.confirm(
           'Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены выбранному облачному провайдеру (Google, Z.ai или OpenRouter). Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?',
@@ -919,6 +921,8 @@ async function send(options = {}) {
         ? target.models[0]
         : selectedModel
       : undefined;
+  const guest=target.guest===true;
+  if(guest && (!isGuestGemma(cloudModel)||!window.confirm('Гостевой режим Gemma 4: только для совершеннолетних пользователей в разрешённых регионах и для допустимых Google профессиональных задач. Текст и история передаются Google. Не отправляйте конфиденциальные данные. Подтверждаете условия и отправку?')))return;
   const isOr = cloudModel?.startsWith('or:');
   const isNv=cloudModel?.startsWith('nv:');
   const isGoogle=target.provider==='gemini' && keyProvider(cloudModel)==='google';
@@ -953,12 +957,13 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=nvidia-1'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=guest-gemma-1'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
       messages: requestMessages(c.messages, target),
       ...(routedModel ? { cloud_model: routedModel } : {}),
+      ...(guest?{guest_consent:true}:{}),
       ...(isOr ? {openrouter_consent:true,openrouter_source:target.openrouterSource} : {}),
       ...(isNv?{nvidia_consent:true}:{}),
       ...(isGoogle && googleSource?{google_consent:true,google_source:googleSource,...(advancedGoogle?{google_advanced_consent:true}:{})}:{}),
@@ -980,7 +985,7 @@ async function send(options = {}) {
       content: '',
       reason: '',
       incomplete: true,
-      ...(target.provider === 'gemini' ? { meta: isNv?'NVIDIA NIM · тест':isOr ? 'OpenRouter · облако' : cloudModel === 'glm-4.7-flash' ? 'Z.ai · облако' : 'Google AI · облако' } : {}),
+      ...(target.provider === 'gemini' ? { meta: guest?'Gemma 4 · гостевой режим':isNv?'NVIDIA NIM · тест':isOr ? 'OpenRouter · облако' : cloudModel === 'glm-4.7-flash' ? 'Z.ai · облако' : 'Google AI · облако' } : {}),
     };
     c.messages.push(m);
     requested = true;
@@ -1225,7 +1230,9 @@ workspace = mountWorkspace({
   localState: () => service?.label || 'Подключение',
   model: () => selectedModel,
   choose(id) {
-    if (locked() || !canSelect(id, routeTarget())) return false;
+    if(locked())return false;
+    if(!owner()&&!isGuestGemma(id)){$('explorer').close();showSignup();return false;}
+    if(!canSelect(id,routeTarget()))return false;
     selectedModel = id;
     advisory();
     controls();
