@@ -1,4 +1,4 @@
-import {cloudIds,excludedOpenRouterModel} from './workspace/registry.js?v=nvidia-1';
+import {cloudIds,excludedOpenRouterModel} from './workspace/registry.js?v=agent-1';
 import { lease, sameTarget } from './data.js';
 import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName,routeKeySource} from './openrouter-status.js?v=4';
 const CLOUD_PATH = '/functions/v1/smart-worker';
@@ -104,6 +104,7 @@ export class Backend {
       target.nvidiaModels=(Array.isArray(info.nvidia_models)&&info.nvidia_source==='server'?info.nvidia_models:[]).filter(m=>m&&typeof m.id==='string'&&/^nv:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(m.id)&&info.models?.includes(m.id)&&typeof m.name==='string'&&Number.isInteger(m.max_tokens)&&m.max_tokens>=64&&m.max_tokens<=32768).map(m=>({...m,thinking_modes:Array.isArray(m.thinking_modes)?m.thinking_modes.filter(x=>['auto','off','low','medium','high','max'].includes(x)):['auto']}));
       target.nvidiaSource=target.nvidiaModels.length?'server':null;
       target.models.push(...target.nvidiaModels.map(m=>m.id));
+      target.webSearch=info.web_search===true&&info.search_provider==='brave';
       target.routerVersion=Number(info.router_version)||0;
       target.googleThinkingLevels=Object.fromEntries(Object.entries(info.google_thinking_levels||{}).filter(([id,levels])=>known.includes(id)&&Array.isArray(levels)).map(([id,levels])=>[id,levels.filter(x=>['minimal','low','medium','high','xhigh'].includes(x))]));
       target.googleSource=keySourceName(info.google_source)?info.google_source:null;
@@ -202,7 +203,7 @@ export class Backend {
       const f=this.recordOpenrouterFailure?.(response.status,result,requestedModel,target);
       if(f)throw Error(failureText(f));
       if(result.error==='key_source_changed')void this.refreshCloud(true);
-      throw Error(result.error==='nvidia_not_allowed'?'NVIDIA NIM доступен только разрешённым тестовым аккаунтам.':result.error === 'google_advanced_not_allowed' ? 'Новые Gemini не разрешены для текущего ключа. Проверьте Community Keys и настройки сервера.' : result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
+      throw Error(result.error==='search_disabled_or_consent'?'Поиск не подключён или не подтверждено согласие.':result.error==='nvidia_not_allowed'?'NVIDIA NIM доступен только разрешённым тестовым аккаунтам.':result.error === 'google_advanced_not_allowed' ? 'Новые Gemini не разрешены для текущего ключа. Проверьте Community Keys и настройки сервера.' : result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'global_quota' ? 'Общий тестовый лимит Axion исчерпан. Попробуйте позже.' : result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
         result.error === 'model_context_limit' ? 'Контекст слишком длинный для выбранной модели. Сократите историю.' :
         response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :

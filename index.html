@@ -16,7 +16,7 @@
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
     <script src="src/theme-init.js?v=simple-1"></script>
-    <link rel="stylesheet" href="workspace.css?v=simple-1" />
+    <link rel="stylesheet" href="workspace.css?v=agent-1" />
   </head>
   <body>
     <a class="skip" href="#prompt">К сообщению</a>
@@ -294,6 +294,16 @@
                   <option value="deep">Deep Research</option>
                 </select></label
               >
+              <label class="mode-control cloud-search-mode" title="Brave Search API · режим агента" hidden>
+                <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#globe"/></svg><span>Поиск выкл.</span>
+                <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#down"/></svg>
+                <select id="cloudSearch" aria-label="Режим агента и поиска">
+                  <option value="off" selected>Выкл.</option>
+                  <option value="auto">Агент Auto</option>
+                  <option value="on">Web Search</option>
+                  <option value="deep">Deep Research</option>
+                </select>
+              </label>
               <label class="mode-control profile-mode" title="Профиль интеллекта"
                 ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#bolt" /></svg
                 ><span>Adaptive</span
@@ -557,6 +567,7 @@
     </dialog>
     <noscript>Для работы чата включите JavaScript.</noscript>
     <script src="config.js"></script>
-    <script type="module" src="app.js?v=nvidia-1"></script>
-  </body>
+    <script type="module" src="app.js?v=agent-1"></script>
+  <footer class="search-attribution" hidden>Поиск: <a href="https://brave.com/search/api/" target="_blank" rel="noopener noreferrer">Brave Search API</a></footer>
+</body>
 </html>

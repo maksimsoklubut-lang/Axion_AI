@@ -853,3 +853,8 @@ main {
 :root[data-interface='simple'] #categories [data-section]:not([data-section='appearance']):not([data-section='intelligence']):not([data-section='account']):not([aria-current='true']) {display:none;}
 :root[data-interface='simple'] .advanced-settings-search {display:none;}
 :root[data-interface='simple'] #categories {max-height:none;}
+
+/* Cloud search is a first-class composer control. */
+.cloud-search-mode[hidden]{display:none!important;}
+
+.search-attribution{position:fixed;bottom:2px;right:8px;font-size:10px;color:var(--muted);z-index:1}.search-attribution[hidden]{display:none!important}.search-attribution a{color:inherit}

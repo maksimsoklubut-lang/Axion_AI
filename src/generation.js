@@ -1,4 +1,4 @@
-import { modelName } from './workspace/registry.js?v=nvidia-1';
+import { modelName } from './workspace/registry.js?v=agent-1';
 import { keySourceName, failureText, keyProvider } from './openrouter-status.js?v=4';
 import { el, preference } from './ui.js';
 import {
@@ -116,7 +116,8 @@ export async function generate({ service, target, payload, message, signal, host
     }
     if (e.type === 'error') {
       const f=['openrouter_error','google_error','nvidia_error'].includes(e.error)?service.recordOpenrouterFailure?.(e.upstream_status,e,payload.cloud_model,target):null;
-      throw Error(f?failureText(f):'Сервер сообщил об ошибке генерации.');
+      const errors={search_quota:'Лимит поиска Axion исчерпан.',search_quota_unavailable:'Квота поиска не настроена.',search_rate:'Brave Search API ограничил запросы.',search_unavailable:'Brave Search API недоступен.',planner_upstream:'Модель не смогла завершить планирование.',planner_format:'Модель вернула некорректный план поиска.',planner_size:'План превышает лимит.',agent_upstream:'Модель не завершила ответ агента.',model_context_limit:'Контекст агента слишком длинный.',user_quota:'Лимит модели исчерпан.',global_quota:'Общий лимит исчерпан.',model_quota:'Лимит модели исчерпан.',quota_unavailable:'Квота не настроена.',key_source_changed:'Источник ключа изменился. Повторите вручную.'};
+      throw Error(f?failureText(f):Object.hasOwn(errors,e.error)?errors[e.error]:'Сервер сообщил об ошибке генерации.');
     }
     if (e.type === 'start') {
       record('Подготовка контекста', [modelName(actualModel, target) || actualModel,actualKeySource?keySourceName(actualKeySource)+' Key':''].filter(Boolean).join(' · '));
