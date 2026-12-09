@@ -1,0 +1,158 @@
+[
+  [
+    {
+      "device": "Desktop",
+      "cpuThrottle": 1,
+      "paintsMs": {
+        "first-paint": 452,
+        "first-contentful-paint": 452
+      },
+      "history4000": {
+        "ms": 541,
+        "mounted": 48,
+        "domNodes": 1009
+      },
+      "response": {
+        "characters": 215000,
+        "words": 40000,
+        "finalSetupMs": 0.5,
+        "finalMarkdownMs": 308,
+        "burstMs": 7,
+        "p50FrameMs": 16.7,
+        "p95FrameMs": 16.7,
+        "framesOver25ms": 0,
+        "frames": 100,
+        "codeScrolls": true
+      }
+    },
+    {
+      "device": "Android emulation",
+      "cpuThrottle": 4,
+      "paintsMs": {
+        "first-paint": 508,
+        "first-contentful-paint": 508
+      },
+      "history4000": {
+        "ms": 1674,
+        "mounted": 48,
+        "domNodes": 1009
+      },
+      "response": {
+        "characters": 215000,
+        "words": 40000,
+        "finalSetupMs": 4.3,
+        "finalMarkdownMs": 626,
+        "burstMs": 35,
+        "p50FrameMs": 16.7,
+        "p95FrameMs": 16.7,
+        "framesOver25ms": 0,
+        "frames": 100,
+        "codeScrolls": true
+      }
+    }
+  ],
+  [
+    {
+      "device": "Desktop",
+      "cpuThrottle": 1,
+      "paintsMs": {
+        "first-paint": 280,
+        "first-contentful-paint": 280
+      },
+      "history4000": {
+        "ms": 378,
+        "mounted": 48,
+        "domNodes": 1009
+      },
+      "response": {
+        "characters": 215000,
+        "words": 40000,
+        "finalSetupMs": 0.1,
+        "finalMarkdownMs": 302,
+        "burstMs": 7,
+        "p50FrameMs": 16.7,
+        "p95FrameMs": 16.8,
+        "framesOver25ms": 0,
+        "frames": 100,
+        "codeScrolls": true
+      }
+    },
+    {
+      "device": "Android emulation",
+      "cpuThrottle": 4,
+      "paintsMs": {
+        "first-paint": 548,
+        "first-contentful-paint": 548
+      },
+      "history4000": {
+        "ms": 1395,
+        "mounted": 48,
+        "domNodes": 1009
+      },
+      "response": {
+        "characters": 215000,
+        "words": 40000,
+        "finalSetupMs": 1.1,
+        "finalMarkdownMs": 522,
+        "burstMs": 10,
+        "p50FrameMs": 16.7,
+        "p95FrameMs": 16.8,
+        "framesOver25ms": 1,
+        "frames": 100,
+        "codeScrolls": true
+      }
+    }
+  ],
+  [
+    {
+      "device": "Desktop",
+      "cpuThrottle": 1,
+      "paintsMs": {
+        "first-paint": 284,
+        "first-contentful-paint": 284
+      },
+      "history4000": {
+        "ms": 409,
+        "mounted": 48,
+        "domNodes": 1009
+      },
+      "response": {
+        "characters": 215000,
+        "words": 40000,
+        "finalSetupMs": 0.2,
+        "finalMarkdownMs": 320,
+        "burstMs": 7,
+        "p50FrameMs": 16.7,
+        "p95FrameMs": 16.7,
+        "framesOver25ms": 0,
+        "frames": 100,
+        "codeScrolls": true
+      }
+    },
+    {
+      "device": "Android emulation",
+      "cpuThrottle": 4,
+      "paintsMs": {
+        "first-paint": 332,
+        "first-contentful-paint": 332
+      },
+      "history4000": {
+        "ms": 1452,
+        "mounted": 48,
+        "domNodes": 1009
+      },
+      "response": {
+        "characters": 215000,
+        "words": 40000,
+        "finalSetupMs": 1.4,
+        "finalMarkdownMs": 518,
+        "burstMs": 24,
+        "p50FrameMs": 16.7,
+        "p95FrameMs": 16.8,
+        "framesOver25ms": 0,
+        "frames": 100,
+        "codeScrolls": true
+      }
+    }
+  ]
+]

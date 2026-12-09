@@ -1,3 +1,6 @@
+import { mountWorkspace } from './src/workspace/workspace.js';
+import { canSelect, cloudRequestModel, outputCap } from './src/workspace/registry.js?v=workspace-5-glm';
+import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
   CHAT_TABLE,
@@ -15,7 +18,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=cloud-glm-6';
+import { Backend } from './src/service.js?v=workspace-5-glm';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -52,7 +55,10 @@ const owner = () => session?.user.id || null;
 const current = () => chats.find((c) => c.id === active);
 const locked = () => !!busy || loading || oauthBusy;
 const live = () => service?.live();
-const chatTarget = () => service?.chatTarget();
+let workspace,
+  selectedModel = 'auto';
+const routeTarget = () => service?.chatTarget();
+const chatTarget = () => (canSelect(selectedModel, routeTarget()) ? routeTarget() : null);
 const ready = () => !!owner() && !!chatTarget() && !conflict;
 const localReady = () => ready() && chatTarget()?.provider !== 'gemini';
 let cloudConsentEpoch = -1;
@@ -94,13 +100,21 @@ function advisory() {
         : !live()
           ? 'Сервер недоступен · история доступна'
           : 'Проверяйте важную информацию';
-  if (owner() && !live() && !chatTarget() && !conflict) {
+  if (owner() && !conflict && routeTarget() && !chatTarget()) {
+    foot.textContent = 'Выбранная модель недоступна на текущем сервере.';
+    const choose = button('Выбрать модель', null, 'text-link');
+    choose.textContent = 'Выбрать модель';
+    choose.onclick = () => $('composerModel').click();
+    foot.append(' ', choose);
+  } else if (owner() && !live() && !chatTarget() && !conflict) {
     const diagnosis = service?.cloudDiagnostic?.();
     if (diagnosis) foot.textContent = diagnosis;
     const retry = button('Проверить подключение', null, 'text-link');
     retry.textContent = 'Повторить проверку';
     retry.disabled = !!busy || !service;
-    retry.onclick = () => { void service?.poll(true); };
+    retry.onclick = () => {
+      void service?.poll(true);
+    };
     foot.append(' · ', retry);
   }
 }
@@ -113,60 +127,48 @@ function controls() {
     .querySelectorAll('.message-actions')
     .forEach((n) => (n.inert = blocked));
   $('send').disabled = blocked || !ready() || !($('prompt').value.trim() || files.length);
-  $('send').title = !owner() ? 'Войдите через Google' : conflict ? 'Сначала восстановите синхронизацию истории' :
-    !chatTarget() ? (service?.cloudDiagnostic?.() || 'Нет доступной модели') : 'Отправить';
+  $('send').title = !owner()
+    ? 'Войдите через Google'
+    : conflict
+      ? 'Сначала восстановите синхронизацию истории'
+      : !chatTarget()
+        ? service?.cloudDiagnostic?.() || 'Нет доступной модели'
+        : 'Отправить';
   $('send').hidden = generating;
   $('stop').hidden = !generating;
   $('stop').disabled = !!busy?.controller.signal.aborted;
   $('attach').disabled = blocked || !localReady();
-  const cloudModels = chatTarget()?.models || [];
-  const selector = $('cloudModel');
-  if (selector) {
-    $('cloudModelControl').style.display = cloudModels.length > 1 ? '' : 'none';
-    selector.disabled = blocked || cloudModels.length < 2;
-    for (const opt of selector.options) {
-      opt.disabled = opt.value === 'auto' ? cloudModels.length < 2 : !cloudModels.includes(opt.value);
-    }
-    if (selector.selectedOptions[0]?.disabled && cloudModels.length > 1) selector.value = cloudModels[0];
-    const label = $('cloudModelControl').querySelector('span');
-    const sync = () => { label.textContent = selector.selectedOptions[0]?.textContent || 'Модель'; };
-    selector.onchange = () => controls();
-    sync();
-  }
-  $('prompt').readOnly = !!busy;
-  $('login').disabled = blocked || !db;
-  $('logout').disabled = blocked;
-  $('import').disabled = blocked || conflict;
-  const cloud = chatTarget()?.provider === 'gemini';
-  const glm = cloud && (cloudModels.length === 1 ? cloudModels[0] : selector?.value) === 'glm-4.7-flash';
+  const cloud = routeTarget()?.provider === 'gemini';
+  const glm = cloud && (routeTarget()?.models?.length === 1 ? routeTarget().models[0] : selectedModel) === 'glm-4.7-flash' && !!chatTarget();
+  $('prefSearch').disabled = $('profile').disabled = $('verify').disabled = cloud;
+  $('prefThinking').disabled = blocked || (cloud && !glm);
   const thinking = $('thinking');
-  const thinkingLabel = thinking.parentElement;
-  // The local model supports multiple effort levels; GLM supports binary thinking only.
-  if (glm && thinking.value !== 'off' && thinking.value !== 'medium') thinking.value = 'medium';
-  for (const option of thinking.options) {
-    option.hidden = option.disabled = !!glm && !['off', 'medium'].includes(option.value);
-    if (option.value === 'medium') option.textContent = glm ? 'Вкл.' : 'Среднее';
-  }
-  thinkingLabel.style.display = cloud && !glm ? 'none' : '';
-  thinking.disabled = blocked || (cloud && !glm);
-  const syncThinkingLabel = () => {
-    if (chatTarget()?.provider === 'gemini' && (chatTarget()?.models?.length === 1 ? chatTarget().models[0] : $('cloudModel')?.value) === 'glm-4.7-flash') {
-      thinkingLabel.querySelector('span').textContent = thinking.value === 'off' ? 'Thinking выкл.' : 'Thinking вкл.';
-      thinkingLabel.title = 'GLM Thinking: ' + (thinking.value === 'off' ? 'выключено' : 'включено');
-    } else {
-      thinkingLabel.querySelector('span').textContent = thinking.value === 'off' ? 'Мышление выкл.' : 'Мышление';
-      thinkingLabel.title = 'Глубина рассуждения · ' + (thinking.selectedOptions[0]?.textContent || '');
+  if (glm && !['off', 'medium'].includes(thinking.value)) thinking.value = 'medium';
+  for (const id of ['thinking', 'prefThinking']) {
+    const input = $(id);
+    for (const option of input.options) {
+      option.hidden = option.disabled = !!glm && !['off', 'medium'].includes(option.value);
+      if (option.value === 'medium') option.textContent = glm ? 'Вкл.' : 'Balanced';
     }
-  };
+    input.value = thinking.value;
+  }
+  thinking.parentElement.hidden = cloud && !glm;
+  thinking.parentElement.querySelector('span').textContent = glm
+    ? 'Thinking ' + (thinking.value === 'off' ? 'выкл.' : 'вкл.')
+    : (thinking.value === 'off' ? 'Мышление выкл.' : 'Мышление');
+  thinking.parentElement.title = glm ? 'GLM Thinking: ' + (thinking.value === 'off' ? 'выключено' : 'включено') : 'Глубина рассуждения · ' + (thinking.selectedOptions[0]?.textContent || '');
   if (!thinking.dataset.glmListener) {
     thinking.addEventListener('change', () => controls());
     thinking.dataset.glmListener = '1';
   }
-  syncThinkingLabel();
-  for (const id of ['search','composerProfile']) {
-    $(id).parentElement.style.display = cloud ? 'none' : '';
-    $(id).disabled = blocked || cloud;
-  }
+  for (const id of ['search', 'composerProfile']) $(id).parentElement.hidden = cloud;
+  workspace?.status();
+  $('prompt').readOnly = !!busy;
+  $('login').disabled = blocked || !db;
+  $('logout').disabled = blocked;
+  $('import').disabled = blocked || conflict;
+  $('thinking').disabled = blocked || (cloud && !glm);
+  $('search').disabled = $('composerProfile').disabled = blocked || cloud;
   $('menuAuth').disabled = blocked || !db;
 }
 function updateAccount() {
@@ -236,8 +238,16 @@ function updateServer(moved = false) {
   $('serverText').textContent = label;
   const d = $('diagnostics');
   d.replaceChildren(el('p', '', label));
-  if (cloud) d.append(el('p', '', 'Kaggle выключен. Облачные модели Google и Z.ai (если подключён) · только текст, без веб-поиска и файлов.'));
-  else if (!target && service?.cloudDiagnostic?.()) d.append(el('p', '', service.cloudDiagnostic()));
+  if (cloud)
+    d.append(
+      el(
+        'p',
+        '',
+        'Kaggle выключен. Облачные модели Google и Z.ai (если подключён) · только текст, без веб-поиска и файлов.',
+      ),
+    );
+  else if (!target && service?.cloudDiagnostic?.())
+    d.append(el('p', '', service.cloudDiagnostic()));
   if (target) {
     d.append(
       el(
@@ -262,7 +272,10 @@ function updateServer(moved = false) {
   $('reconnect').disabled = !service;
   if (moved) {
     clearFiles();
-    if ((busy?.kind === 'generation' && busy.target?.provider !== 'gemini') || busy?.kind === 'upload') {
+    if (
+      (busy?.kind === 'generation' && busy.target?.provider !== 'gemini') ||
+      busy?.kind === 'upload'
+    ) {
       busy.controller.abort('server');
       notify('Сервер сменился или соединение прервано.');
     }
@@ -270,6 +283,7 @@ function updateServer(moved = false) {
   }
   advisory();
   controls();
+  document.dispatchEvent(new Event('workspace-route-status'));
 }
 function renderHistory() {
   historyList(chats, active, org, archive, loading, visibleChats, () => {
@@ -311,11 +325,11 @@ const messageContext = {
   },
   action: messageAction,
 };
-function renderMessages(jump = true) {
+function renderMessages(jump = true, end = current()?.messages?.length || 0) {
   const c = current(),
     rows = c?.messages || [],
     host = $('messages'),
-    start = Math.max(0, rows.length - visibleMessages);
+    start = Math.max(0, end - visibleMessages);
   const frag = document.createDocumentFragment();
   if (start > 0) {
     let remaining = start;
@@ -337,7 +351,7 @@ function renderMessages(jump = true) {
     };
     frag.append(more);
   }
-  for (const m of rows.slice(start)) frag.append(messageNode(m, messageContext));
+  for (const m of rows.slice(start, end)) frag.append(messageNode(m, messageContext));
   host.replaceChildren(frag);
   if (jump) {
     following = true;
@@ -356,6 +370,7 @@ function render(jump = true) {
   renderMessages(jump);
   renderHistory();
   updateAccount();
+  workspace?.render();
   fitPrompt();
 }
 function clearFiles() {
@@ -395,6 +410,8 @@ async function selectChat(id) {
   if (locked()) return;
   drafts.set(active, $('prompt').value);
   active = id;
+  if (id) workspace?.conversation();
+  else workspace?.blank();
   visibleMessages = pageSize();
   $('prompt').value = drafts.get(id) || '';
   clearFiles();
@@ -469,6 +486,8 @@ async function loadAccount(next) {
   clearFiles();
   service?.resetScope();
   session = next;
+  selectedModel = 'auto';
+  cloudConsentEpoch = -1;
   void service?.refreshCloud();
   initialized = true;
   loading = true;
@@ -845,18 +864,34 @@ async function send(options = {}) {
   const target = chatTarget();
   if (!target) return;
   if (target.provider === 'gemini') {
-    if (attachments.length) { notify('Облачный режим не поддерживает вложения.'); return; }
+    if (attachments.length) {
+      notify('Облачный режим не поддерживает вложения.');
+      return;
+    }
     if (cloudConsentEpoch !== epoch) {
-      if (!window.confirm('Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены выбранному облачному провайдеру (Google или Z.ai). Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?')) return;
+      if (
+        !window.confirm(
+          'Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены выбранному облачному провайдеру (Google или Z.ai). Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?',
+        )
+      )
+        return;
       cloudConsentEpoch = epoch;
     }
   }
-  const cloudModel = target.provider === 'gemini' ? (target.models?.length === 1 ? target.models[0] : $('cloudModel')?.value) : undefined;
+  const cloudModel =
+    target.provider === 'gemini' && target.modelSelection
+      ? target.models.length === 1
+        ? target.models[0]
+        : selectedModel
+      : undefined;
   const reasoningEffort = $('thinking').value;
-  const routedModel = cloudModel === 'glm-4.7-flash' && target.legacyGlmThinking && reasoningEffort !== 'off' ? 'glm-4.7-flash-thinking' : cloudModel;
+  const routedModel = cloudRequestModel(cloudModel, target, reasoningEffort);
   const job = begin('generation');
   if (!job) return;
   job.target = target;
+  const started = performance.now();
+  let outcome = 'done',
+    requested = false;
   const c = options.branch || current() || makeChat();
   if (!chats.includes(c)) chats.unshift(c);
   active = c.id;
@@ -872,7 +907,7 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=cloud-glm-6'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=workspace-5-glm'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
@@ -883,7 +918,7 @@ async function send(options = {}) {
       web_mode: $('search').value,
       max_new_tokens: Math.min(
         Math.max(64, Number($('budget').value) || 32000),
-        cloudModel?.startsWith('glm-') ? 131072 : target.max_tokens || 131072,
+        outputCap(cloudModel, target),
       ),
       intelligence_profile: $('profile').value,
       self_verify: $('verify').checked,
@@ -891,10 +926,18 @@ async function send(options = {}) {
       loop_passes: 1,
       archive: false,
     };
-    m = { role: 'assistant', content: '', reason: '', incomplete: true, ...(target.provider === 'gemini' ? { meta: cloudModel?.startsWith('glm-') ? 'Z.ai · облако' : 'Google AI · облако' } : {}) };
+    m = {
+      role: 'assistant',
+      content: '',
+      reason: '',
+      incomplete: true,
+      ...(target.provider === 'gemini' ? { meta: cloudModel === 'glm-4.7-flash' ? 'Z.ai · облако' : 'Google AI · облако' } : {}),
+    };
     c.messages.push(m);
+    requested = true;
     await generate({ service, target, payload, message: m, signal, host: $('messages') });
   } catch (e) {
+    outcome = signal.aborted ? 'cancelled' : 'error';
     if (validJob(job)) {
       if (signal.aborted)
         notify(
@@ -903,6 +946,13 @@ async function send(options = {}) {
       else errorNotice(e);
     }
   } finally {
+    if (requested && validJob(job))
+      recordUsage(owner() || 'guest', {
+        date: new Date().toISOString(),
+        status: outcome,
+        duration: Math.round(performance.now() - started),
+        ...m?.metrics,
+      });
     if (m && validJob(job)) {
       try {
         await save(c, job);
@@ -1101,4 +1151,43 @@ async function start() {
     );
   }
 }
+workspace = mountWorkspace({
+  chats: () => chats,
+  current,
+  owner,
+  scope: () => owner() || 'guest',
+  epoch: () => epoch,
+  locked,
+  route: routeTarget,
+  local: live,
+  localState: () => service?.label || 'Подключение',
+  model: () => selectedModel,
+  choose(id) {
+    if (locked() || !canSelect(id, routeTarget())) return false;
+    selectedModel = id;
+    advisory();
+    controls();
+    return true;
+  },
+  name: () => session?.user?.user_metadata?.full_name || session?.user?.user_metadata?.name || '',
+  newChat,
+  selectChat,
+  find,
+  hydrate: (rows) =>
+    owner() ? hydrateChats(db, owner(), rows, accountLife.signal) : Promise.resolve(),
+  reveal(index) {
+    const rows = current()?.messages || [];
+    const end = Math.min(rows.length, index + 12);
+    following = false;
+    renderMessages(false, end);
+    requestAnimationFrame(() =>
+      $('messages')
+        .querySelectorAll('article')
+        [index - Math.max(0, end - visibleMessages)]?.scrollIntoView({ block: 'center' }),
+    );
+  },
+});
+$('jumpLatest').onclick = () => {
+  renderMessages(true);
+};
 start();

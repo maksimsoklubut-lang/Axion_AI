@@ -35,6 +35,7 @@ export function side(open) {
   if (!open) returnFocus = null;
 }
 export function settings(key = 'appearance') {
+  $('prefs').dispatchEvent(new Event('workspace-settings'));
   document.querySelectorAll('[data-pane]').forEach((n) => (n.hidden = n.dataset.pane !== key));
   document
     .querySelectorAll('[data-section]')

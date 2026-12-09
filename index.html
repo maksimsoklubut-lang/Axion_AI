@@ -12,10 +12,11 @@
     />
     <meta name="referrer" content="no-referrer" />
     <meta name="theme-color" content="#131317" />
-    <title>Axion AI — Рабочее пространство</title>
+    <title>Axion Workspace 5.0</title>
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
     <script src="src/theme-init.js"></script>
+    <link rel="stylesheet" href="workspace.css" />
   </head>
   <body>
     <a class="skip" href="#prompt">К сообщению</a>
@@ -33,25 +34,42 @@
             <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#panel" /></svg>
           </button>
         </div>
-        <nav aria-label="Чаты">
-          <button id="newChat" class="new nav-row">
-            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#plus" /></svg>Новый
-            чат<kbd>Alt N</kbd>
-          </button>
-          <button id="findChat" class="nav-row">
-            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#search" /></svg>Поиск
-            чатов<kbd>⌘ K</kbd>
-          </button>
-          <button id="archived" class="nav-row">
-            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#archive" /></svg>Архив
-          </button>
-        </nav>
-        <section class="history">
-          <div class="section-label">
-            <span id="historyTitle">История чатов</span><span id="historyCount"></span>
-          </div>
-          <div id="chats"></div>
-        </section>
+        <div class="side-scroll">
+          <nav aria-label="Чаты">
+            <button id="newChat" class="new nav-row">
+              <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#plus" /></svg>Новый
+              чат<kbd>Alt N</kbd>
+            </button>
+          </nav>
+          <div class="nav-caption">Пространство</div>
+          <nav id="workspaceNav" aria-label="Разделы"></nav>
+          <div class="nav-caption">История</div>
+          <nav aria-label="Организация бесед">
+            <button id="findChat" class="nav-row">
+              <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#search" /></svg
+              >Поиск чатов<kbd>⌘ K</kbd>
+            </button>
+            <button id="archived" class="nav-row">
+              <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#archive" /></svg
+              >Архив
+            </button>
+          </nav>
+          <section class="history">
+            <div class="section-label">
+              <span id="historyTitle">История чатов</span><span id="historyCount"></span>
+            </div>
+            <div id="chats"></div>
+          </section>
+        </div>
+        <div
+          id="sideSize"
+          role="separator"
+          aria-label="Ширина навигации"
+          aria-orientation="vertical"
+          aria-valuemin="202"
+          aria-valuemax="340"
+          tabindex="0"
+        ></div>
         <div class="side-footer">
           <button id="server" class="server-row">
             <i class="status-dot"></i><span id="serverText">Подключение</span
@@ -90,10 +108,19 @@
             <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#grid" /></svg
             ><span>Пространство</span><i>/</i><b id="crumb">Новый чат</b>
           </div>
-          <button id="model" class="model" title="Профиль интеллекта">
-            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg>Axion
-            v3.9<svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#down" /></svg>
-          </button>
+          <div class="top-actions">
+            <button class="model" id="exploreModels">
+              <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg
+              ><span>Модели</span></button
+            ><button
+              id="model"
+              class="icon-button"
+              aria-label="Настройки генерации"
+              title="Настройки генерации"
+            >
+              <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#sliders" /></svg>
+            </button>
+          </div>
         </header>
         <div id="notice" role="status" hidden>
           <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#info" /></svg
@@ -108,20 +135,33 @@
             <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
           </button>
         </div>
+        <div id="chatActions" class="chat-actions" hidden>
+          <button id="conversationSearch">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#search" /></svg>Найти
+            в чате</button
+          ><label
+            >Экспорт
+            <select id="chatExport" aria-label="Формат экспорта">
+              <option value="">Формат…</option>
+              <option value="md">Markdown</option>
+              <option value="json">JSON</option>
+              <option value="txt">Текст</option>
+            </select></label
+          ><button id="jumpLatest">
+            <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#down" /></svg>К
+            последнему
+          </button>
+        </div>
+        <section id="modulePage" hidden></section>
         <section id="thread" aria-label="Беседа">
           <div id="welcome" class="workspace">
             <div class="hero">
+              <img class="atlas-art" src="assets/horizon.webp" alt="" width="900" height="245" />
               <div class="hero-copy">
-                <div class="eyebrow">
-                  <span class="tiny-mark"
-                    ><svg class="glyph" aria-hidden="true">
-                      <use href="assets/icons.svg#spark" /></svg></span
-                  >AXION INTELLIGENCE
-                </div>
-                <h1>Чем займёмся<br /><em>сегодня?</em></h1>
-                <p>Исследуйте источники, пишите код и создавайте документы в одном чате.</p>
+                <div class="eyebrow" id="today"></div>
+                <h1 id="welcomeGreeting">Добро пожаловать</h1>
+                <p>С чего начнём сегодня?</p>
               </div>
-              <img class="hero-art" src="assets/orbit.svg" alt="" width="440" height="224" />
             </div>
             <div id="welcomeComposer"></div>
             <section class="starters" aria-labelledby="starterTitle">
@@ -174,6 +214,16 @@
                 </button>
               </div>
             </section>
+            <div class="recent-grid">
+              <section id="recentChatSection">
+                <h2>Недавние чаты</h2>
+                <div id="recentChats"></div>
+              </section>
+              <section id="recentProjectSection">
+                <h2>Проекты</h2>
+                <div id="recentProjects"></div>
+              </section>
+            </div>
           </div>
           <div id="messages" class="workspace"></div>
         </section>
@@ -188,6 +238,26 @@
               aria-label="Сообщение для Axion"
             ></textarea>
             <div class="composebar">
+              <button
+                type="button"
+                class="ws-model-pick"
+                id="composerModel"
+                aria-label="Выбрать модель"
+              >
+                <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg
+                ><span id="composerModelName">Auto</span
+                ><svg class="glyph" aria-hidden="true">
+                  <use href="assets/icons.svg#down" />
+                </svg></button
+              ><button
+                type="button"
+                class="icon-button"
+                id="toolsButton"
+                title="Инструменты"
+                aria-label="Инструменты"
+              >
+                <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#grid" /></svg>
+              </button>
               <button
                 type="button"
                 id="attach"
@@ -205,10 +275,10 @@
                 ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#down" /></svg
                 ><select aria-label="Глубина рассуждения" id="thinking">
                   <option value="off">Выкл.</option>
-                  <option value="light">Лёгкое</option>
-                  <option value="medium" selected>Среднее</option>
-                  <option value="high">Глубокое</option>
-                  <option value="xhigh">Максимальное</option>
+                  <option value="light">Fast</option>
+                  <option value="medium" selected>Balanced</option>
+                  <option value="high">Deep</option>
+                  <option value="xhigh">Maximum</option>
                 </select></label
               >
               <label class="mode-control" title="Интернет-поиск"
@@ -232,17 +302,6 @@
                   <option value="adaptive" selected>Adaptive</option>
                 </select></label
               >
-              <label id="cloudModelControl" class="mode-control" style="display:none" title="Облачная модель">
-                <span>Модель</span>
-                <select id="cloudModel" aria-label="Облачная модель">
-                  <option value="auto">Auto</option>
-                  <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Lite</option>
-                  <option value="gemini-3.1-flash-lite">Gemini 3.1 Lite</option>
-                  <option value="gemma-4-26b-a4b-it">Gemma 4 26B</option>
-                  <option value="gemma-4-31b-it">Gemma 4 31B</option>
-                  <option value="glm-4.7-flash">GLM-4.7-Flash</option>
-                </select>
-              </label>
               <button type="submit" id="send" class="send" title="Отправить" aria-label="Отправить">
                 <svg class="glyph" aria-hidden="true">
                   <use href="assets/icons.svg#up" />
@@ -254,14 +313,50 @@
           </form>
           <div id="foot" class="foot"></div>
         </div>
-        <footer class="main-footer">
-          <span
-            ><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg>
-            Intelligence Harness</span
-          ><span>Qwen4-35B-A3B <i>·</i> Strata</span>
+        <footer class="main-footer" id="routeStatus">
+          <span>Axion Workspace · 5.0</span
+          ><span
+            >Kaggle <b id="localStatus">Подключение</b> · Облако <b id="cloudStatus">—</b></span
+          >
         </footer>
       </main>
     </div>
+    <dialog id="explorer" aria-labelledby="explorerTitle">
+      <div class="dialog-head">
+        <h2 id="explorerTitle">Model Explorer</h2>
+        <button class="icon-button" data-close aria-label="Закрыть">
+          <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <div class="ws-toolbar">
+        <input
+          type="search"
+          id="modelQuery"
+          placeholder="Поиск по модели или провайдеру"
+          aria-label="Найти модель"
+        /><button id="modelStars">Избранные</button>
+      </div>
+      <div id="modelList"></div>
+    </dialog>
+    <dialog id="toolDialog" aria-labelledby="toolDialogTitle">
+      <div class="dialog-head">
+        <h2 id="toolDialogTitle">Инструменты</h2>
+        <button class="icon-button" data-close aria-label="Закрыть">
+          <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <div id="toolsList"></div>
+    </dialog>
+    <dialog id="chatFind" aria-labelledby="chatFindTitle">
+      <div class="dialog-head">
+        <h2 id="chatFindTitle">Поиск внутри чата</h2>
+        <button class="icon-button" data-close aria-label="Закрыть">
+          <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <input id="chatQuery" type="search" aria-label="Текст сообщения" />
+      <div id="chatMatches"></div>
+    </dialog>
     <dialog id="prefs" aria-labelledby="prefsTitle">
       <div class="dialog-head">
         <h2 id="prefsTitle">Настройки</h2>
@@ -345,10 +440,10 @@
               ><span>Глубина рассуждения</span
               ><select id="prefThinking">
                 <option value="off">Выкл.</option>
-                <option value="light">Лёгкое</option>
-                <option value="medium" selected>Среднее</option>
-                <option value="high">Глубокое</option>
-                <option value="xhigh">Максимальное</option>
+                <option value="light">Fast</option>
+                <option value="medium" selected>Balanced</option>
+                <option value="high">Deep</option>
+                <option value="xhigh">Maximum</option>
               </select></label
             ><label class="field"
               ><span>Лимит токенов ответа</span
@@ -451,6 +546,6 @@
     </dialog>
     <noscript>Для работы чата включите JavaScript.</noscript>
     <script src="config.js"></script>
-    <script type="module" src="app.js?v=cloud-glm-6"></script>
+    <script type="module" src="app.js?v=workspace-5-glm"></script>
   </body>
 </html>

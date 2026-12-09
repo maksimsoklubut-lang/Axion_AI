@@ -170,6 +170,7 @@ const textTypes = new Set([
   'css',
   'html',
   'xml',
+  'svg',
   'yaml',
   'yml',
   'log',

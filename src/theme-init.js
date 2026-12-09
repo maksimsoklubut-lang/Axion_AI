@@ -2,6 +2,7 @@ try {
   const root = document.documentElement;
   for (const [key, fallback] of Object.entries({
     theme: 'dark',
+    accent:'violet',lite:'false',
     font: 'normal',
     density: 'normal',
     motion: 'full',

@@ -1,0 +1,74 @@
+import { $, el, icon } from '../ui.js';
+import { models, canSelect } from './registry.js';
+import { row, readScoped, saveScoped } from './components.js';
+export function showExplorer(api) {
+  const d = $('explorer'),
+    input = $('modelQuery'),
+    list = $('modelList'),
+    scope = api.scope();
+  const favorites = new Set(readScoped(scope, 'stars', []));
+  let only = false;
+  function paint() {
+    if (scope !== api.scope()) return d.close();
+    list.replaceChildren();
+    let group = null;
+    const route = api.route(),
+      records = readScoped(scope, 'usage', []);
+    for (const m of models) {
+      if (
+        (only && !favorites.has(m.id)) ||
+        !(m.name + ' ' + m.group).toLowerCase().includes(input.value.toLowerCase())
+      )
+        continue;
+      if (group !== m.group) {
+        group = m.group;
+        list.append(el('h3', 'ws-kicker', group));
+      }
+      const enabled = canSelect(m.id, route),
+        line = el('div', 'explorer-row');
+      const detail =
+        m.id === 'auto' ? 'Автоматический выбор' : enabled ? 'Доступна' : 'Нет подключения';
+      const usage = records.filter((r) => r.status === 'done' && r.model === m.id).length;
+      const description =
+        m.description +
+        (m.id === 'local' && route?.vision ? ' Vision доступен.' : '') +
+        (usage ? ' · Ответов на устройстве: ' + usage : '');
+      const b = row(m.name, description, m.icon, () => {
+        if (api.choose(m.id)) d.close();
+      });
+      b.disabled = !enabled || api.locked();
+      b.setAttribute('aria-pressed', String(m.id === api.model()));
+      const tag = el('span', 'model-state', m.id === api.model() ? 'Выбрана' : detail);
+      b.append(tag);
+      const star = el('button', 'star', favorites.has(m.id) ? '★' : '☆');
+      star.type = 'button';
+      star.ariaLabel = 'Избранное: ' + m.name;
+      star.setAttribute('aria-pressed', String(favorites.has(m.id)));
+      star.onclick = () => {
+        if (favorites.has(m.id)) favorites.delete(m.id);
+        else favorites.add(m.id);
+        saveScoped(scope, 'stars', [...favorites]);
+        paint();
+      };
+      line.append(b, star);
+      list.append(line);
+    }
+    if (!list.children.length) list.append(el('p', '', 'Модели не найдены.'));
+  }
+  document.addEventListener('workspace-route-status', paint);
+  d.addEventListener('close', () => document.removeEventListener('workspace-route-status', paint), {
+    once: true,
+  });
+  input.value = '';
+  input.oninput = paint;
+  const filter = $('modelStars');
+  filter.setAttribute('aria-pressed', 'false');
+  filter.onclick = () => {
+    only = !only;
+    filter.setAttribute('aria-pressed', String(only));
+    paint();
+  };
+  paint();
+  if (!d.open) d.showModal();
+  input.focus();
+}
