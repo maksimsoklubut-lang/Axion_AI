@@ -1,6 +1,21 @@
 // Axion cloud fallback. No keys or user messages are logged.
 const origin = 'https://maksimsoklubut-lang.github.io';
-const model = 'gemini-3.5-flash-lite';
+const models = {
+  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+  'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite',
+  'gemma-4-26b-a4b-it': 'Gemma 4 26B-A4B',
+  'gemma-4-31b-it': 'Gemma 4 31B',
+} as const;
+type Model = keyof typeof models;
+function chooseModel(requested: unknown, estimate: number): Model | null {
+  if (requested === undefined) return 'gemini-3.5-flash-lite'; // old frontend
+  if (requested === 'auto') {
+    // Context-length heuristic, not a quality classifier or quota bypass.
+    return estimate <= 3000 ? 'gemma-4-26b-a4b-it' :
+      estimate <= 10000 ? 'gemma-4-31b-it' : 'gemini-3.5-flash-lite';
+  }
+  return typeof requested === 'string' && Object.hasOwn(models, requested) ? requested as Model : null;
+}
 const cors = {
   'Access-Control-Allow-Origin': origin,
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type',
@@ -50,7 +65,7 @@ Deno.serve(async (req) => {
     const user = await who.json();
     if (!user.id || !user.email_confirmed_at || !allowed.includes(String(user.email || '').toLowerCase()))
       return json({ error: 'not_allowed' }, 403);
-    if (req.method === 'GET') return json({ available: true, model });
+    if (req.method === 'GET') return json({ available: true, model: 'gemini-3.5-flash-lite', models: Object.keys(models), router_version: 4 });
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
     const input = payload?.messages;
@@ -66,14 +81,25 @@ Deno.serve(async (req) => {
     if (chars > 80000 || input[0].role !== 'user' || input.at(-1).role !== 'user' ||
         input.some((m, i) => i > 0 && m.role === input[i - 1].role))
       return json({ error: 'context_limit' }, 400);
-    const reserve = await fetch(base + '/rest/v1/rpc/axion_gemini_reserve', {
+    // Conservative UTF-8 byte budget plus per-turn/system overhead. Not an exact tokenizer.
+    const estimate = input.reduce((n, m) => n + new TextEncoder().encode(m.content).length + 64, 512);
+    const model = chooseModel(payload.cloud_model, estimate);
+    if (!model) return json({ error: 'invalid_model' }, 400);
+    if (model.startsWith('gemma-') && estimate > 14400)
+      return json({ error: 'model_context_limit' }, 400);
+    const reserve = await fetch(base + '/rest/v1/rpc/axion_cloud_reserve', {
       method: 'POST',
       headers: { apikey: admin, Authorization: 'Bearer ' + admin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_user: user.id }),
+      body: JSON.stringify({ p_user: user.id, p_model: model, p_input: estimate }),
       signal: AbortSignal.timeout(8000),
     });
     if (!reserve.ok) return json({ error: 'quota_unavailable' }, 503);
-    if (await reserve.json() !== true) return json({ error: 'quota' }, 429);
+    const decision = await reserve.json();
+    if (decision !== 'ok') {
+      if (decision === 'context_limit') return json({ error: 'model_context_limit' }, 400);
+      if (['user_quota', 'global_quota', 'model_quota'].includes(decision)) return json({ error: decision }, 429);
+      return json({ error: 'quota_unavailable' }, 503);
+    }
     const max = Math.min(4096, Math.max(64, Number(payload.max_new_tokens) || 4096));
     const contents = input.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const start = Date.now();
@@ -86,7 +112,7 @@ Deno.serve(async (req) => {
         method: 'POST',
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: 'You are Gemini 3.5 Flash-Lite, the cloud fallback in Axion. Answer in the user language. Be clear about limitations; do not claim access to local files, tools or live web search.' }] },
+          systemInstruction: { parts: [{ text: 'You are ' + models[model] + ', a cloud model in Axion. Answer in the user language. Be clear about limitations; do not claim access to local files, tools or live web search.' }] },
           contents, generationConfig: { maxOutputTokens: Math.floor(max), candidateCount: 1 }
         }),
         signal: abort.signal,
@@ -117,7 +143,7 @@ Deno.serve(async (req) => {
           if (Number.isFinite(e.usageMetadata?.candidatesTokenCount)) tokens = e.usageMetadata.candidatesTokenCount;
         }
         try {
-          emit({ type: 'start' });
+          emit({ type: 'start', model });
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;

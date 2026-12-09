@@ -90,7 +90,7 @@ function advisory() {
     foot.textContent = conflict
       ? 'Сохранение приостановлено · проверьте синхронизацию'
       : chatTarget()?.provider === 'gemini'
-        ? 'Gemini · облачный текстовый режим · контекст передаётся Google'
+        ? 'Облачный текстовый режим · контекст передаётся Google'
         : !live()
           ? 'Сервер недоступен · история доступна'
           : 'Проверяйте важную информацию';
@@ -108,6 +108,23 @@ function controls() {
   $('stop').hidden = !generating;
   $('stop').disabled = !!busy?.controller.signal.aborted;
   $('attach').disabled = blocked || !localReady();
+  const cloudModels = chatTarget()?.models || [];
+  const selector = $('cloudModel');
+  if (selector) {
+    $('cloudModelControl').style.display = cloudModels.length > 1 ? '' : 'none';
+    selector.disabled = blocked || cloudModels.length < 2;
+    for (const opt of selector.options) {
+      opt.disabled = opt.value === 'auto' ? cloudModels.length < 2 : !cloudModels.includes(opt.value);
+    }
+    if (selector.selectedOptions[0]?.disabled && cloudModels.length > 1) selector.value = cloudModels[0];
+    const label = $('cloudModelControl').querySelector('span');
+    const sync = () => { label.textContent = selector.selectedOptions[0]?.textContent || 'Модель'; };
+    selector.onchange = sync;
+    sync();
+    for (const id of ['thinking','search','composerProfile']) {
+      $(id).parentElement.style.display = cloudModels.length > 1 ? 'none' : '';
+    }
+  }
   $('prompt').readOnly = !!busy;
   $('login').disabled = blocked || !db;
   $('logout').disabled = blocked;
@@ -177,12 +194,12 @@ function updateServer(moved = false) {
   const state = service?.state || 'connecting',
     target = service?.target;
   const cloud = chatTarget()?.provider === 'gemini';
-  const label = cloud ? 'Gemini · облако' : service?.label || 'Подключение';
+  const label = cloud ? 'Google AI · облако' : service?.label || 'Подключение';
   $('server').dataset.state = cloud ? 'online' : state;
   $('serverText').textContent = label;
   const d = $('diagnostics');
   d.replaceChildren(el('p', '', label));
-  if (cloud) d.append(el('p', '', 'Kaggle выключен. Gemini 3.5 Flash-Lite · только текст, без веб-поиска и файлов.'));
+  if (cloud) d.append(el('p', '', 'Kaggle выключен. Облачные модели Google · только текст, без веб-поиска и файлов.'));
   if (target) {
     d.append(
       el(
@@ -792,10 +809,11 @@ async function send(options = {}) {
   if (target.provider === 'gemini') {
     if (attachments.length) { notify('Облачный режим не поддерживает вложения.'); return; }
     if (cloudConsentEpoch !== epoch) {
-      if (!window.confirm('Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены Google Gemini. Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?')) return;
+      if (!window.confirm('Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены облачным моделям Google. Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?')) return;
       cloudConsentEpoch = epoch;
     }
   }
+  const cloudModel = target.provider === 'gemini' && target.models?.length > 1 ? $('cloudModel')?.value : undefined;
   const job = begin('generation');
   if (!job) return;
   job.target = target;
@@ -819,6 +837,7 @@ async function send(options = {}) {
     signal.throwIfAborted();
     const payload = {
       messages: requestMessages(c.messages, target),
+      ...(cloudModel ? { cloud_model: cloudModel } : {}),
       chat_id: c.id,
       reasoning_effort: $('thinking').value,
       web_mode: $('search').value,
@@ -832,7 +851,7 @@ async function send(options = {}) {
       loop_passes: 1,
       archive: false,
     };
-    m = { role: 'assistant', content: '', reason: '', incomplete: true, ...(target.provider === 'gemini' ? { meta: 'Gemini 3.5 Flash-Lite' } : {}) };
+    m = { role: 'assistant', content: '', reason: '', incomplete: true, ...(target.provider === 'gemini' ? { meta: 'Google AI · облако' } : {}) };
     c.messages.push(m);
     await generate({ service, target, payload, message: m, signal, host: $('messages') });
   } catch (e) {
