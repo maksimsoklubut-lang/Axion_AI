@@ -84,9 +84,25 @@ export const modelName = (id, route) => models.find((m) => m.id === (id === 'glm
 export function explorerModels(route) {
   return [...models,...(route?.openrouterModels || []).map(m=>({...m,group:'OpenRouter · Free',icon:'spark',description:'Бесплатная текстовая модель · '+m.max_tokens+' токенов вывода максимум'}))];
 }
-export function supportsThinking(id,route) {
-  return id==='glm-4.7-flash' || !!route?.openrouterModels?.find(m=>m.id===id)?.reasoning;
+export const THINKING_LABELS={auto:'Auto',off:'Off',on:'On',minimal:'Minimal',light:'Fast',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High',max:'Maximum'};
+export function thinkingModes(id,route) {
+  if(!route || route.provider!=='gemini')return ['off','light','medium','high','xhigh'];
+  if(id==='glm-4.7-flash')return ['off',...(route.routerVersion>=11?['on']:['medium'])];
+  if(id==='auto')return ['auto'];
+  if(id?.startsWith('or:')) {
+    const m=route.openrouterModels?.find(m=>m.id===id);
+    if(Array.isArray(m?.thinking_modes))return [...new Set(m.thinking_modes.filter(x=>Object.hasOwn(THINKING_LABELS,x)))];
+    return m?.reasoning?['off','medium']:['auto'];
+  }
+  const levels=route.googleThinkingLevels?.[id];
+  return Array.isArray(levels)?['auto',...levels.filter(x=>['minimal','low','medium','high','xhigh'].includes(x))]:['auto'];
 }
+export function normalizeThinking(id,route,value) {
+  const modes=thinkingModes(id,route);
+  if(modes.includes(value))return value;
+  return modes.includes('auto')?'auto':modes.includes('medium')?'medium':modes[0]||'auto';
+}
+export function supportsThinking(id,route) {return thinkingModes(id,route).length>1;}
 export function cloudRequestModel(id, target, effort) {
   return id === 'glm-4.7-flash' && target?.legacyGlmThinking && effort !== 'off'
     ? 'glm-4.7-flash-thinking' : id;

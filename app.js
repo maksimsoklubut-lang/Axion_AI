@@ -1,6 +1,6 @@
-import { mountWorkspace } from './src/workspace/workspace.js?v=community-3-models';
+import { mountWorkspace } from './src/workspace/workspace.js?v=adaptive-thinking-1';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=3';
-import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle } from './src/workspace/registry.js?v=community-3-models';
+import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=adaptive-thinking-1';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -19,7 +19,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=community-3-models';
+import { Backend } from './src/service.js?v=adaptive-thinking-1';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -63,6 +63,7 @@ const chatTarget = () => (canSelect(selectedModel, routeTarget()) ? routeTarget(
 const ready = () => !!owner() && !!chatTarget() && !conflict;
 const localReady = () => ready() && chatTarget()?.provider !== 'gemini';
 let cloudConsentEpoch = -1;
+let thinkingScope='', thinkingChoice=new Map();
 function validJob(job) {
   return busy === job && epoch === job.epoch;
 }
@@ -150,27 +151,33 @@ function controls() {
   $('stop').disabled = !!busy?.controller.signal.aborted;
   $('attach').disabled = blocked || !localReady();
   const cloud = routeTarget()?.provider === 'gemini';
-  const glm = cloud && supportsThinking(routeTarget()?.models?.length === 1 ? routeTarget().models[0] : selectedModel, routeTarget()) && !!chatTarget();
+  const route=routeTarget();
+  const thinkingModel=cloud?(route?.models?.length===1?route.models[0]:selectedModel):'local';
+  const modes=thinkingModes(thinkingModel,route);
+  const scope=String(owner()||'guest')+'|'+(cloud?'cloud':'local')+'|'+thinkingModel;
   $('prefSearch').disabled = $('profile').disabled = $('verify').disabled = cloud;
-  $('prefThinking').disabled = blocked || (cloud && !glm);
-  const thinking = $('thinking');
-  if (glm && !['off', 'medium'].includes(thinking.value)) thinking.value = 'medium';
-  for (const id of ['thinking', 'prefThinking']) {
-    const input = $(id);
-    for (const option of input.options) {
-      option.hidden = option.disabled = !!glm && !['off', 'medium'].includes(option.value);
-      if (option.value === 'medium') option.textContent = glm ? 'Вкл.' : 'Balanced';
-    }
-    input.value = thinking.value;
+  const thinking=$('thinking');
+  if(thinkingScope!==scope) {
+    thinkingScope=scope;
+    const initial=thinkingChoice.get(scope) || (cloud?'auto':thinking.value||'medium');
+    thinkingChoice.set(scope,normalizeThinking(thinkingModel,route,initial));
   }
-  thinking.parentElement.hidden = cloud && !glm;
-  thinking.parentElement.querySelector('span').textContent = glm
-    ? 'Thinking ' + (thinking.value === 'off' ? 'выкл.' : 'вкл.')
-    : (thinking.value === 'off' ? 'Мышление выкл.' : 'Мышление');
-  thinking.parentElement.title = glm ? 'Thinking: ' + (thinking.value === 'off' ? 'выключено' : 'включено') : 'Глубина рассуждения · ' + (thinking.selectedOptions[0]?.textContent || '');
-  if (!thinking.dataset.glmListener) {
-    thinking.addEventListener('change', () => controls());
-    thinking.dataset.glmListener = '1';
+  const value=normalizeThinking(thinkingModel,route,thinkingChoice.get(scope));
+  thinkingChoice.set(scope,value);
+  for(const id of ['thinking','prefThinking']) {
+    const input=$(id);
+    if(Array.from(input.options).map(o=>o.value).join('|')!==modes.join('|')) {
+      input.replaceChildren(...modes.map(mode=>{const option=el('option','',THINKING_LABELS[mode]);option.value=mode;return option;}));
+    }
+    input.value=value;
+    input.disabled=blocked||modes.length<=1;
+  }
+  thinking.parentElement.hidden=false;
+  thinking.parentElement.querySelector('span').textContent='Thinking · '+(THINKING_LABELS[value]||'Auto');
+  thinking.parentElement.title=modes.length<=1?'Модель не предоставляет выбор глубины; используется режим провайдера.':'Доступные режимы модели; Minimal не обязательно означает отключение.';
+  if(!thinking.dataset.adaptiveListener){
+    thinking.addEventListener('change',()=>{thinkingChoice.set(thinkingScope,thinking.value);controls();});
+    thinking.dataset.adaptiveListener='1';
   }
   for (const id of ['search', 'composerProfile']) $(id).parentElement.hidden = cloud;
   workspace?.status();
@@ -178,7 +185,7 @@ function controls() {
   $('login').disabled = blocked || !db;
   $('logout').disabled = blocked;
   $('import').disabled = blocked || conflict;
-  $('thinking').disabled = blocked || (cloud && !glm);
+  $('thinking').disabled = blocked || modes.length<=1;
   $('search').disabled = $('composerProfile').disabled = blocked || cloud;
   $('menuAuth').disabled = blocked || !db;
 }
@@ -904,7 +911,7 @@ async function send(options = {}) {
   if(isGoogle && googleSource && !window.confirm('Google AI Studio · источник ключа: '+keySourceName(googleSource)+'. История передаётся Google; тариф и правила обработки данных зависят от проекта владельца. Не отправляйте конфиденциальную информацию. Продолжить?'))return;
   const advancedGoogle=isGoogle && isAdvancedGoogle(cloudModel);
   if(advancedGoogle && (!googleSource || !window.confirm('Новая Gemini: доступ и стоимость зависят от проекта Google. Подтвердить использование выбранного ключа для этой модели?')))return;
-  const reasoningEffort = $('thinking').value;
+  const reasoningEffort = normalizeThinking(target.provider==='gemini'?cloudModel:'local',target,$('thinking').value);
   const routedModel = cloudRequestModel(cloudModel, target, reasoningEffort);
   const job = begin('generation');
   if (!job) return;
@@ -927,7 +934,7 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=community-3-models'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=adaptive-thinking-1'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {

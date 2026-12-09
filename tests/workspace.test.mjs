@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canSelect, cloudIds, modelName, models, cloudRequestModel, outputCap, explorerModels, supportsThinking, advancedGoogleIds, isAdvancedGoogle } from '../src/workspace/registry.js';
+import { canSelect, cloudIds, modelName, models, cloudRequestModel, outputCap, explorerModels, supportsThinking, advancedGoogleIds, isAdvancedGoogle, thinkingModes, normalizeThinking } from '../src/workspace/registry.js';
 import { Backend } from '../src/service.js';
 
 test('model catalog distinguishes known models from confirmed execution routes', () => {
@@ -77,4 +77,16 @@ test('advanced Google models require a confirmed route and keep the existing out
     assert.equal(outputCap(id,{max_tokens:4096}),4096);
   }
   assert.equal(isAdvancedGoogle('gemini-3.5-flash-lite'),false);
+});
+
+test('adaptive thinking modes follow server capabilities',()=>{
+  const route={provider:'gemini',routerVersion:11,googleThinkingLevels:{"gemini-3-flash-preview":["minimal","low","medium","high"],"gemini-3.6-flash":["minimal","low","medium","high"],"gemini-3.8-flash":["low","medium","high"],"gemini-4-hydrogen":["low","medium","high","xhigh"],"gemini-3.5-flash-lite":["minimal","low","medium","high"],"gemini-3.1-flash-lite":["minimal","low","medium","high"],"gemma-4-26b-a4b-it":["minimal","high"],"gemma-4-31b-it":["minimal","high"]},openrouterModels:[{id:'or:a/b:free',thinking_modes:['auto','low','high'],reasoning:true}]};
+  assert.deepEqual(thinkingModes('gemini-4-hydrogen',route),['auto','low','medium','high','xhigh']);
+  assert.deepEqual(thinkingModes('gemma-4-31b-it',route),['auto','minimal','high']);
+  assert.deepEqual(thinkingModes('glm-4.7-flash',route),['off','on']);
+  assert.deepEqual(thinkingModes('or:a/b:free',route),['auto','low','high']);
+  assert.equal(normalizeThinking('gemini-4-hydrogen',route,'off'),'auto');
+  assert.equal(normalizeThinking('gemini-3.8-flash',route,'minimal'),'auto');
+  assert.deepEqual(thinkingModes('gemini-3.8-flash',{provider:'gemini'}),['auto']);
+  assert.deepEqual(thinkingModes('local',{provider:'kaggle'}),['off','light','medium','high','xhigh']);
 });

@@ -1,5 +1,5 @@
 import { $, el, icon } from '../ui.js';
-import { explorerModels, canSelect } from './registry.js?v=community-3-models';
+import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=adaptive-thinking-1';
 import {keySourceName,failureText,activeBackoff,keyProvider,routeKeySource} from '../openrouter-status.js?v=3';
 import { row, readScoped, saveScoped } from './components.js';
 export function showExplorer(api) {
@@ -34,7 +34,7 @@ export function showExplorer(api) {
         m.id === 'auto' ? 'Автоматический выбор' : enabled ? 'Доступна' : 'Нет подключения';
       const usage = records.filter((r) => r.status === 'done' && r.model === m.id).length;
       const description =
-        m.description + (failure ? ' · '+failureText(failure) : '') +
+        m.description + (enabled && m.id!=='auto' ? ' · Thinking: '+thinkingModes(m.id,route).map(x=>THINKING_LABELS[x]).join('/') : '') + (failure ? ' · '+failureText(failure) : '') +
         (m.id === 'local' && route?.vision ? ' Vision доступен.' : '') +
         (usage ? ' · Ответов на устройстве: ' + usage : '');
       const b = row(m.name, description, m.icon, () => {
