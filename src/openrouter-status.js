@@ -1,10 +1,10 @@
 export const keySourceName = source => source==='personal'?'Personal':source==='community'?'Community':source==='server'?'Server':'';
-export const keyProvider = model => typeof model==='string' ? model.startsWith('or:')?'openrouter':model==='auto'||/^(gemini|gemma)-/.test(model)?'google':null : null;
-export const routeKeySource = (model,route) => keyProvider(model)==='openrouter'?route?.openrouterSource:keyProvider(model)==='google'?route?.googleSource:null;
+export const keyProvider = model => typeof model==='string' ? model.startsWith('nv:')?'nvidia':model.startsWith('or:')?'openrouter':model==='auto'||/^(gemini|gemma)-/.test(model)?'google':null : null;
+export const routeKeySource = (model,route) => keyProvider(model)==='nvidia'?route?.nvidiaSource:keyProvider(model)==='openrouter'?route?.openrouterSource:keyProvider(model)==='google'?route?.googleSource:null;
 export function parseOpenRouterFailure(status,data={},model='',source='',now=Date.now()) {
   const provider=keyProvider(model);
   if(!provider || ![401,402,403,429,502,503].includes(status))return null;
-  if(provider==='google' ? data.error!=='google_error' : data.error && data.error!=='openrouter_error')return null;
+  if(provider==='nvidia'?data.error!=='nvidia_error':provider==='google' ? data.error!=='google_error' : data.error && data.error!=='openrouter_error')return null;
   const code=[401,402,403,429,502,503].includes(data.upstream_status)?data.upstream_status:status;
   const kinds=['account_rate','provider_rate','rate_unknown','budget','access','unavailable'];
   const kind=kinds.includes(data.kind)?data.kind:code===429?'rate_unknown':code===402?'budget':code===401||code===403?'access':'unavailable';
@@ -23,7 +23,7 @@ export function activeBackoff(failure,model,source,now=Date.now()) {
 }
 export function failureText(failure,now=Date.now()) {
   if(!failure)return '';
-  const label=failure.provider==='google'?'Google AI Studio':'OpenRouter';
+  const label=failure.provider==='nvidia'?'NVIDIA NIM':failure.provider==='google'?'Google AI Studio':'OpenRouter';
   const description=({account_rate:'Лимит аккаунта OpenRouter',provider_rate:'Перегрузка или лимит поставщика модели',rate_unknown:'OpenRouter вернул ограничение запросов (429)',budget:'Недоступен бюджет или лимит ключа OpenRouter',access:'OpenRouter отклонил доступ к ключу',unavailable:'OpenRouter временно недоступен'})[failure.kind] || 'OpenRouter недоступен';
   const when=Number.isFinite(failure.retryAt) && failure.retryAt>now
     ? (failure.confirmed?'Повтор не ранее ':'Локальная пауза до ')+new Date(failure.retryAt).toLocaleString('ru')

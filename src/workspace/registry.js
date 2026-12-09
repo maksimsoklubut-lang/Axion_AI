@@ -80,18 +80,19 @@ export const models = [
 export const advancedGoogleIds = ['gemini-3-flash-preview','gemini-3.6-flash','gemini-3.8-flash','gemini-4-hydrogen'];
 export function isAdvancedGoogle(id) { return advancedGoogleIds.includes(id); }
 export const cloudIds = models.filter((m) => m.id !== 'local' && m.id !== 'auto').map((m) => m.id);
-export const modelName = (id, route) => models.find((m) => m.id === (id === 'glm-4.7-flash-thinking' ? 'glm-4.7-flash' : id))?.name || route?.openrouterModels?.find(m=>m.id===id)?.name || (typeof id==='string' && id.startsWith('or:') ? id.slice(3) : undefined);
+export const modelName = (id, route) => models.find((m) => m.id === (id === 'glm-4.7-flash-thinking' ? 'glm-4.7-flash' : id))?.name || route?.nvidiaModels?.find(m=>m.id===id)?.name || route?.openrouterModels?.find(m=>m.id===id)?.name || (typeof id==='string' && id.startsWith('or:') ? id.slice(3) : undefined);
 export function excludedOpenRouterModel(id) {
   return typeof id==='string' && /^(?:or:)?google\/gemma-4-(?:26b(?:-a4b)?|31b)(?:-it)?(?::free)?$/i.test(id);
 }
 export function explorerModels(route) {
-  return [...models,...(route?.openrouterModels || []).filter(m=>!excludedOpenRouterModel(m.id)).map(m=>({...m,group:'OpenRouter · Free',icon:'spark',description:'Бесплатная текстовая модель · '+m.max_tokens+' токенов вывода максимум'}))];
+  return [...models,...(route?.nvidiaModels||[]).map(m=>({...m,group:'NVIDIA NIM · Test',icon:'spark',description:'Экспериментальный текстовый API · '+m.max_tokens+' токенов максимум'})),...(route?.openrouterModels || []).filter(m=>!excludedOpenRouterModel(m.id)).map(m=>({...m,group:'OpenRouter · Free',icon:'spark',description:'Бесплатная текстовая модель · '+m.max_tokens+' токенов вывода максимум'}))];
 }
 export const THINKING_LABELS={auto:'Auto',off:'Off',on:'On',minimal:'Minimal',light:'Fast',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High',max:'Maximum'};
 export function thinkingModes(id,route) {
   if(!route || route.provider!=='gemini')return ['off','light','medium','high','xhigh'];
   if(id==='glm-4.7-flash')return ['off',...(route.routerVersion>=11?['on']:['medium'])];
   if(id==='auto')return ['auto'];
+  if(id?.startsWith('nv:'))return [...new Set(['auto',...(route.nvidiaModels?.find(m=>m.id===id)?.thinking_modes||[]).filter(x=>Object.hasOwn(THINKING_LABELS,x))])];
   if(id?.startsWith('or:')) {
     const m=route.openrouterModels?.find(m=>m.id===id);
     if(Array.isArray(m?.thinking_modes))return [...new Set(['auto',...m.thinking_modes.filter(x=>Object.hasOwn(THINKING_LABELS,x))])];
@@ -111,7 +112,7 @@ export function cloudRequestModel(id, target, effort) {
     ? 'glm-4.7-flash-thinking' : id;
 }
 export function outputCap(id, target) {
-  return id === 'glm-4.7-flash' ? 131072 : target?.openrouterModels?.find(m=>m.id===id)?.max_tokens || target?.max_tokens || 131072;
+  return id === 'glm-4.7-flash' ? 131072 : target?.nvidiaModels?.find(m=>m.id===id)?.max_tokens || target?.openrouterModels?.find(m=>m.id===id)?.max_tokens || target?.max_tokens || 131072;
 }
 export function canSelect(id, route) {
   if (id === 'auto') return true;
