@@ -232,6 +232,16 @@
                   <option value="adaptive" selected>Adaptive</option>
                 </select></label
               >
+              <label id="cloudModelControl" class="mode-control" style="display:none" title="Облачная модель">
+                <span>Модель</span>
+                <select id="cloudModel" aria-label="Облачная модель">
+                  <option value="auto">Auto</option>
+                  <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Lite</option>
+                  <option value="gemini-3.1-flash-lite">Gemini 3.1 Lite</option>
+                  <option value="gemma-4-26b-a4b-it">Gemma 4 26B</option>
+                  <option value="gemma-4-31b-it">Gemma 4 31B</option>
+                </select>
+              </label>
               <button type="submit" id="send" class="send" title="Отправить" aria-label="Отправить">
                 <svg class="glyph" aria-hidden="true">
                   <use href="assets/icons.svg#up" />
