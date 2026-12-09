@@ -1,7 +1,7 @@
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
-import { mountWorkspace } from './src/workspace/workspace.js?v=nvidia-1';
+import { mountWorkspace } from './src/workspace/workspace.js?v=agent-1';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=4';
-import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=nvidia-1';
+import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=agent-1';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -20,7 +20,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=nvidia-1';
+import { Backend } from './src/service.js?v=agent-1';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -181,6 +181,10 @@ function controls() {
     thinking.dataset.adaptiveListener='1';
   }
   for (const id of ['search', 'composerProfile']) $(id).parentElement.hidden = cloud;
+  $('cloudSearch').parentElement.hidden=!cloud||!route?.webSearch;
+  const attribution=document.querySelector('.search-attribution');if(attribution)attribution.hidden=!cloud||!route?.webSearch;
+  $('cloudSearch').disabled=blocked||!cloud||!route?.webSearch;
+  $('cloudSearch').parentElement.querySelector('span').textContent=({off:'Поиск выкл.',auto:'Агент Auto',on:'Поиск',deep:'Deep Research'})[$('cloudSearch').value];
   workspace?.status();
   $('prompt').readOnly = !!busy;
   $('login').disabled = blocked || !db;
@@ -510,6 +514,7 @@ async function loadAccount(next, restoredDraft='') {
   service?.resetScope();
   session = next;
   selectedModel = 'auto';
+  $('cloudSearch').value='off';
   cloudConsentEpoch = -1;
   void service?.refreshCloud();
   initialized = true;
@@ -930,6 +935,8 @@ async function send(options = {}) {
   if(isGoogle && googleSource && !window.confirm('Google AI Studio · источник ключа: '+keySourceName(googleSource)+'. История передаётся Google; тариф и правила обработки данных зависят от проекта владельца. Не отправляйте конфиденциальную информацию. Продолжить?'))return;
   const advancedGoogle=isGoogle && isAdvancedGoogle(cloudModel);
   if(advancedGoogle && (!googleSource || !window.confirm('Новая Gemini: доступ и стоимость зависят от проекта Google. Подтвердить использование выбранного ключа для этой модели?')))return;
+  const agentMode=target.provider==='gemini'&&target.webSearch?$('cloudSearch').value:'off';
+  if(agentMode!=='off'&&!window.confirm('Агент отправляет поисковые запросы в Brave Search API и использует выбранную модель для планирования и ответа. Возможны дополнительные вызовы модели и расход квоты. Не включайте конфиденциальную информацию. Продолжить?'))return;
   const reasoningEffort = normalizeThinking(target.provider==='gemini'?cloudModel:'local',target,$('thinking').value);
   const routedModel = cloudRequestModel(cloudModel, target, reasoningEffort);
   const job = begin('generation');
@@ -953,7 +960,7 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=nvidia-1'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=agent-1'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
@@ -964,7 +971,8 @@ async function send(options = {}) {
       ...(isGoogle && googleSource?{google_consent:true,google_source:googleSource,...(advancedGoogle?{google_advanced_consent:true}:{})}:{}),
       chat_id: c.id,
       reasoning_effort: reasoningEffort,
-      web_mode: $('search').value,
+      web_mode: target.provider==='gemini'?'off':$('search').value,
+      ...(agentMode!=='off'?{agent_mode:agentMode,search_consent:true}:{}),
       max_new_tokens: Math.min(
         Math.max(64, Number($('budget').value) || 32000),
         outputCap(cloudModel, target),
@@ -1058,6 +1066,7 @@ $('chats').onclick = (e) => {
   if (b.dataset.menu) chatMenu(c);
   else selectChat(c.id);
 };
+$('cloudSearch').onchange=()=>controls();
 $('composer').onsubmit = (e) => {
   e.preventDefault();
   send();

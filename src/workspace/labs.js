@@ -174,7 +174,7 @@ export function studioView(host, api) {
 }
 export function agentsView(host, api) {
   host.append(
-    heading('Агенты', 'Спроектируйте поведение агента и его разрешения на этом устройстве.'),
+    heading('Агенты', 'Поисковый агент выполняет задачи в чате. Шаблоны сохраняются на этом устройстве.'),
   );
   const scope = api.scope(),
     agents = readScoped(scope, 'agents', [{ id: 'spec', title: 'Мой агент' }]);
@@ -184,11 +184,10 @@ export function agentsView(host, api) {
     desk = el('div', 'lab-columns');
   const runs = group('Выполнение');
   runs.append(
-    empty('В разработке', 'Оркестратор и инструменты агента ещё не подключены.', 'branch'),
-    el('p', '', 'Этапы, запросы подтверждения и история появятся после запуска задач.'),
-    unavailable('Запустить'),
-    unavailable('Остановить'),
-    unavailable('Отменить'),
+    el('p','','Агент планирует поиск, проверяет результаты и формирует ответ с источниками. Действия ограничены чтением поисковых фрагментов.'),
+    action('Открыть Agent Auto','arrow',()=>api.compose('','auto')),
+    action('Начать исследование','globe',()=>api.compose('','deep')),
+    el('p','','Сохранённые конфигурации пока являются шаблонами, а не произвольными исполняемыми агентами. Остановить выполнение можно в чате.'),
   );
   const saveNames = () => saveScoped(scope, 'agents', agents);
   function options() {
@@ -243,12 +242,12 @@ export function researchView(host, api) {
       'brief',
       fields.map((f) => f.control.value),
     );
-  if (api.route()?.provider === 'gemini')
+  if (api.route()?.provider === 'gemini' && !api.route()?.webSearch)
     brief.append(
       el(
         'p',
         '',
-        'Облачные модели принимают только текст. Для поиска источников требуется Kaggle.',
+        'Поиск не настроен на облачном сервере. Подключите Brave Search API или Kaggle.',
       ),
     );
   brief.append(

@@ -1,13 +1,13 @@
 import { $, el, icon, button, preference, setPreference, notify } from '../ui.js';
 import { closeMobileSide } from '../shell.js';
-import { sections, toolsList, modelName } from './registry.js?v=nvidia-1';
+import { sections, toolsList, modelName } from './registry.js?v=agent-1';
 import { action, heading, row, empty, readScoped } from './components.js';
 
 const loaders = {
   projects: () => import('./projects.js').then((m) => m.projectsView),
-  studio: () => import('./labs.js').then((m) => m.studioView),
-  agents: () => import('./labs.js').then((m) => m.agentsView),
-  research: () => import('./labs.js').then((m) => m.researchView),
+  studio: () => import('./labs.js?v=agent-1').then((m) => m.studioView),
+  agents: () => import('./labs.js?v=agent-1').then((m) => m.agentsView),
+  research: () => import('./labs.js?v=agent-1').then((m) => m.researchView),
   library: () => import('./collections.js').then((m) => m.libraryView),
   files: () => import('./collections.js').then((m) => m.filesView),
   analytics: () => import('./collections.js').then((m) => m.analyticsView),
@@ -22,7 +22,7 @@ export function mountWorkspace(api) {
     lastEpoch = -1,
     projectId = null;
   const simple=()=>document.documentElement.dataset.interface!=='advanced';
-  const basic=new Set(['home','chats','community']);
+  const basic=new Set(['home','chats','community','research','agents']);
   function syncMode(){
     const advanced=!simple();
     document.documentElement.dataset.interface=advanced?'advanced':'simple';
@@ -46,7 +46,7 @@ export function mountWorkspace(api) {
     async explore() {
       const epoch = api.epoch();
       try {
-        const { showExplorer } = await import('./explorer.js?v=nvidia-1');
+        const { showExplorer } = await import('./explorer.js?v=agent-1');
         if (api.epoch() === epoch && !$('explorer').open) showExplorer(api);
       } catch {
         notify('Не удалось загрузить список моделей.');
@@ -62,6 +62,7 @@ export function mountWorkspace(api) {
       go('home');
       api.newChat();
       $('prompt').value = text;
+      if(mode&&api.route()?.provider==='gemini'&&api.route()?.webSearch){$('cloudSearch').value=mode;$('cloudSearch').dispatchEvent(new Event('change'));}
       if (mode && api.route()?.provider !== 'gemini') {
         $('search').value = mode;
         $('search').dispatchEvent(new Event('change'));
@@ -198,13 +199,14 @@ export function mountWorkspace(api) {
     list.replaceChildren();
     const local = api.route() && api.route().provider !== 'gemini' && !!api.owner();
     for (const [id, title, glyph, kind] of toolsList) {
-      const available = kind === 'local' && local,
+      const cloudSearch=kind==='local'&&['search','deep'].includes(id)&&api.route()?.webSearch;
+      const available = kind === 'local' && (local||cloudSearch),
         link = loaders[kind];
       const b = row(
         title,
         kind === 'local'
           ? available
-            ? 'Доступно в Kaggle'
+            ? cloudSearch?'Brave Search API':'Доступно в Kaggle'
             : 'Требуется подключение к Kaggle'
           : kind === 'projects'
             ? 'На этом устройстве'
@@ -215,8 +217,7 @@ export function mountWorkspace(api) {
           if (kind === 'local') {
             if (id === 'document') $('attach').click();
             else {
-              $('search').value = id === 'deep' ? 'deep' : 'on';
-              $('search').dispatchEvent(new Event('change'));
+              const input=$(cloudSearch?'cloudSearch':'search');input.value=id==='deep'?'deep':'on';input.dispatchEvent(new Event('change'));
               $('prompt').focus();
             }
           } else if (link) go(kind);
@@ -273,7 +274,7 @@ export function mountWorkspace(api) {
   };
   async function loadPreferences() {
     try {
-      const { initPreferences } = await import('./preferences.js?v=nvidia-1');
+      const { initPreferences } = await import('./preferences.js?v=agent-1');
       initPreferences(extended, () => {
         syncMode();if (section === 'home') home();
       });
