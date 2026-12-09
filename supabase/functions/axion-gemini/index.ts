@@ -50,9 +50,13 @@ Deno.serve(async (req) => {
   const anon = env('SUPABASE_ANON_KEY');
   const admin = env('SUPABASE_SERVICE_ROLE_KEY');
   const key = env('GEMINI_API_KEY');
-  // Explicit opt-in; restricted to listed, confirmed adult developer accounts.
+  // Closed by default. Explicit authenticated mode is for controlled testing or eligible deployments.
+  const accessMode = env('AXION_GEMINI_ACCESS_MODE') || 'allowlist';
   const allowed = env('AXION_GEMINI_ALLOWED_EMAILS').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  if (!base || !anon || !admin || !key || !allowed.length || env('AXION_GEMINI_ENABLED') !== 'true')
+  const allConfirmed = accessMode === 'authenticated';
+  if (!base || !anon || !admin || !key ||
+      (!allConfirmed && (accessMode !== 'allowlist' || !allowed.length)) ||
+      env('AXION_GEMINI_ENABLED') !== 'true')
     return json({ error: 'cloud_disabled' }, 503);
   const auth = req.headers.get('Authorization') || '';
   if (!/^Bearer [^\s]+$/.test(auth)) return json({ error: 'auth' }, 401);
@@ -63,7 +67,8 @@ Deno.serve(async (req) => {
     });
     if (!who.ok) return json({ error: 'auth' }, 401);
     const user = await who.json();
-    if (!user.id || !user.email_confirmed_at || !allowed.includes(String(user.email || '').toLowerCase()))
+    if (!user.id || !user.email_confirmed_at || !user.email ||
+        (!allConfirmed && !allowed.includes(String(user.email).toLowerCase())))
       return json({ error: 'not_allowed' }, 403);
     if (req.method === 'GET') return json({ available: true, model: 'gemini-3.5-flash-lite', models: Object.keys(models), router_version: 4 });
     let payload;
