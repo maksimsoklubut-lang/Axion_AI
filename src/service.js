@@ -131,7 +131,7 @@ export class Backend {
     if (!valid()) { await response.body?.cancel(); throw Error('Аккаунт изменился.'); }
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
-      throw Error(result.error === 'user_quota' ? 'Лимит аккаунта: 5 запросов за 24 часа или 2 в минуту.' :
+      throw Error(result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
         result.error === 'model_context_limit' ? 'Контекст слишком длинный для Gemma. Выберите Gemini или сократите историю.' :
         response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :
