@@ -852,3 +852,16 @@ main {
 :root[data-interface='simple'] #categories [data-section]:not([data-section='appearance']):not([data-section='intelligence']):not([data-section='account']):not([aria-current='true']) {display:none;}
 :root[data-interface='simple'] .advanced-settings-search {display:none;}
 :root[data-interface='simple'] #categories {max-height:none;}
+
+#signupDialog,#resetDialog{max-height:calc(100dvh - 28px);overflow:auto;width:min(420px,calc(100vw - 28px));}
+.auth-divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12px;margin:16px 0;}
+.auth-divider:before,.auth-divider:after{content:'';height:1px;background:var(--border);flex:1;}
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px;}
+.auth-tabs button[aria-pressed='true']{background:var(--accent-soft);color:var(--accent);border-color:var(--accent);}
+#emailForm,#resetForm{display:grid;gap:10px;}
+.auth-field{display:grid;gap:5px;font-size:13px;color:var(--muted);}
+.auth-field[hidden],#emailForgot[hidden]{display:none;}
+.auth-field input{width:100%;min-width:0;font-size:16px;}
+#emailForm button,#resetForm button{min-height:42px;width:100%;}
+.auth-status{font-size:13px;color:var(--muted);overflow-wrap:anywhere;}
+.auth-status:empty{display:none;}

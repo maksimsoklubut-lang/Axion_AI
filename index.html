@@ -16,7 +16,7 @@
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
     <script src="src/theme-init.js?v=simple-1"></script>
-    <link rel="stylesheet" href="workspace.css?v=guest-gemma-1" />
+    <link rel="stylesheet" href="workspace.css?v=email-auth-1" />
   </head>
   <body>
     <a class="skip" href="#prompt">К сообщению</a>
@@ -361,12 +361,35 @@
     </dialog>
     <dialog id="signupDialog" aria-labelledby="signupTitle">
       <div class="dialog-head"><h2 id="signupTitle">Начните общение с Axion</h2>
-        <button type="button" class="icon-button" data-close aria-label="Закрыть"><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x"/></svg></button>
+        <button type="button" id="emailClose" class="icon-button" data-close aria-label="Закрыть"><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x"/></svg></button>
       </div>
-      <p>Gemma 4 доступна без регистрации, когда гостевой режим включён. Для остальных моделей войдите или создайте аккаунт через Google.</p>
-      <p class="signup-note">Ваш текст останется в черновике. После входа нажмите «Отправить» ещё раз. До входа запрос не передаётся модели.</p>
+      <p>Gemma 4 доступна без регистрации, когда гостевой режим включён. Для остальных моделей войдите или создайте аккаунт.</p>
+      <p class="signup-note">Ваш текст сохранится при входе в этом браузере. После входа нажмите «Отправить» ещё раз.</p>
       <button type="button" id="signupContinue" class="primary">Продолжить с Google</button>
-      <button type="button" data-close>Пока не сейчас</button>
+      <div class="auth-divider"><span>или через email</span></div>
+      <div class="auth-tabs" role="group" aria-label="Режим входа">
+        <button type="button" id="emailModeSignIn" aria-pressed="true">Вход</button>
+        <button type="button" id="emailModeSignUp" aria-pressed="false">Регистрация</button>
+      </div>
+      <form id="emailForm">
+        <label class="auth-field">Email<input id="emailAddress" type="email" name="email" autocomplete="email" required maxlength="254" placeholder="name@example.com"/></label>
+        <label class="auth-field" id="emailPasswordField">Пароль<input id="emailPassword" type="password" name="password" autocomplete="current-password" required maxlength="128" placeholder="Ваш пароль"/></label>
+        <button type="submit" id="emailSubmit" class="primary">Войти</button>
+        <button type="button" id="emailForgot">Забыли пароль?</button>
+      </form>
+      <p id="emailStatus" class="auth-status" role="status" aria-live="polite"></p>
+      <button type="button" id="emailLater" data-close>Пока не сейчас</button>
+    </dialog>
+    <dialog id="resetDialog" aria-labelledby="resetTitle">
+      <div class="dialog-head"><h2 id="resetTitle">Новый пароль</h2>
+        <button type="button" id="resetClose" class="icon-button" data-close aria-label="Закрыть"><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#x"/></svg></button>
+      </div>
+      <form id="resetForm">
+        <label class="auth-field">Новый пароль<input id="resetPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required/></label>
+        <label class="auth-field">Повторите пароль<input id="resetConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required/></label>
+        <button type="submit" id="resetSubmit" class="primary">Сохранить пароль</button>
+      </form>
+      <p id="resetStatus" class="auth-status" role="status" aria-live="polite"></p>
     </dialog>
     <dialog id="prefs" aria-labelledby="prefsTitle">
       <div class="dialog-head">
@@ -483,7 +506,7 @@
             <h3>Аккаунт</h3>
             <div id="identity"></div>
             <p id="syncState"></p>
-            <button id="login" class="primary">Войти через Google</button
+            <button id="emailLogin" class="primary">Войти / регистрация</button><button id="login">Войти через Google</button
             ><button id="logout" hidden>Выйти</button>
             <h4>История чатов</h4>
             <div class="button-row">
@@ -557,6 +580,6 @@
     </dialog>
     <noscript>Для работы чата включите JavaScript.</noscript>
     <script src="config.js"></script>
-    <script type="module" src="app.js?v=guest-gemma-1"></script>
+    <script type="module" src="app.js?v=email-auth-1"></script>
   </body>
 </html>

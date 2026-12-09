@@ -1,3 +1,4 @@
+import { authModes,validPassword,authMessage,callbackURL } from './src/email-auth.js?v=1';
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
 import { mountWorkspace } from './src/workspace/workspace.js?v=guest-gemma-1';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=4';
@@ -53,9 +54,10 @@ let visibleMessages = 48,
   scrollFrame = 0,
   guestVersion = null;
 const previews = new Map();
+let emailBusy=false,authMode='signin';
 const owner = () => session?.user.id || null;
 const current = () => chats.find((c) => c.id === active);
-const locked = () => !!busy || loading || oauthBusy;
+const locked = () => !!busy || loading || oauthBusy || emailBusy;
 const live = () => service?.live();
 let workspace,
   selectedModel = 'auto';
@@ -186,6 +188,7 @@ function controls() {
   $('prompt').readOnly = !!busy;
   $('login').disabled = blocked || !db;
   $('signupContinue').disabled = blocked || !db;
+  for(const id of ['emailSubmit','emailAddress','emailPassword','emailModeSignIn','emailModeSignUp','emailForgot','resetSubmit','resetPassword','resetConfirm','emailClose','emailLater','resetClose','emailLogin'])$(id).disabled=blocked||!db;
   $('topLogin').disabled = blocked || !db;
   $('topLogin').hidden = !!owner();
   document.documentElement.dataset.guest=String(!owner());
@@ -224,6 +227,7 @@ function updateAccount() {
   $('menuIdentity').replaceChildren(identity.cloneNode(true));
   $('menuAuth').textContent = user ? 'Выйти' : 'Войти / зарегистрироваться';
   $('login').hidden = !!user;
+  $('emailLogin').hidden=!!user;
   $('logout').hidden = !user;
   $('syncState').textContent = loading
     ? 'Загрузка истории…'
@@ -882,7 +886,7 @@ async function upload(list) {
 function showSignup(){
   if(owner()||locked())return;
   closeMobileSide();
-  if(!$('signupDialog').open)$('signupDialog').showModal();
+  if(!$('signupDialog').open){setAuthMode('signin');$('signupDialog').showModal();}
 }
 async function send(options = {}) {
   if(locked())return;
@@ -1114,11 +1118,86 @@ $('menuProfile').onclick = () => {
 };
 $('menuAuth').onclick = () => {
   $('accountMenu').close();
-  $(owner() ? 'logout' : 'login').click();
+  if(owner())$('logout').click();else showSignup();
 };
 $('topLogin').onclick=showSignup;
+$('emailLogin').onclick=()=>{$('prefs').close();showSignup();};
 $('signupContinue').onclick=()=> $('login').click();
-$('signupDialog').addEventListener('close',()=>{if(!owner()&&!oauthBusy)$('prompt').focus();});
+function setAuthMode(mode){
+ if(!authModes.includes(mode))return;
+ authMode=mode;
+ const signUp=mode==='signup',forgot=mode==='forgot';
+ $('signupTitle').textContent=forgot?'Восстановление пароля':signUp?'Создать аккаунт':'Войти в Axion';
+ $('emailModeSignIn').setAttribute('aria-pressed',String(mode==='signin'));
+ $('emailModeSignUp').setAttribute('aria-pressed',String(signUp));
+ $('emailPasswordField').hidden=forgot;
+ $('emailPassword').required=!forgot;
+ $('emailPassword').autocomplete=signUp?'new-password':'current-password';
+ $('emailPassword').minLength=signUp?8:1;
+ $('emailPassword').value='';
+ $('emailSubmit').textContent=forgot?'Отправить ссылку':signUp?'Зарегистрироваться':'Войти';
+ $('emailForgot').hidden=forgot;
+ $('emailStatus').textContent='';
+}
+$('emailModeSignIn').onclick=()=>setAuthMode('signin');
+$('emailModeSignUp').onclick=()=>setAuthMode('signup');
+$('emailForgot').onclick=()=>setAuthMode('forgot');
+$('signupDialog').addEventListener('close',()=>{
+ $('emailPassword').value='';$('emailAddress').value='';$('emailStatus').textContent='';
+ if(!owner()&&!oauthBusy&&!emailBusy)$('prompt').focus();
+});
+for(const id of ['signupDialog','resetDialog']){
+ $(id).addEventListener('cancel',e=>{if(emailBusy||oauthBusy){e.preventDefault();e.stopImmediatePropagation();}},true);
+ $(id).addEventListener('click',e=>{if(emailBusy||oauthBusy)e.stopImmediatePropagation();},true);
+}
+$('emailForm').onsubmit=async e=>{
+ e.preventDefault();
+ if(locked()||!db||owner())return;
+ const mode=authMode,email=$('emailAddress').value.trim(),password=$('emailPassword').value;
+ if(!email||(mode==='signup'&&!validPassword(password)))return;
+ const draft=$('prompt').value;
+ emailBusy=true;controls();$('emailStatus').textContent='Подключение…';
+ try{
+   let result;
+   if(mode==='forgot')result=await db.auth.resetPasswordForEmail(email,{redirectTo:callbackURL(location,'recovery')});
+   else if(mode==='signup')result=await db.auth.signUp({email,password,options:{emailRedirectTo:callbackURL(location,'signup')}});
+   else result=await db.auth.signInWithPassword({email,password});
+   if(result.error)throw result.error;
+   if(mode==='forgot'){
+     $('emailStatus').textContent='Если аккаунт существует, вы получите письмо для восстановления пароля. Откройте ссылку в этом браузере.';
+   }else if(result.data?.session?.user?.email_confirmed_at){
+     try{clearGuestDraft(sessionStorage);}catch{}
+     await loadAccount(result.data.session,draft);
+     notify('Вход выполнен.'+(draft?' Черновик восстановлен.':''));
+   }else if(mode==='signup'){
+     if(result.data?.session){await db.auth.signOut({scope:'local'});throw Error('confirmation_required');}
+     try{saveGuestDraft(sessionStorage,draft);}catch{}
+     $('emailStatus').textContent='Проверьте почту. Если регистрация доступна, придёт ссылка подтверждения. Откройте её в этом браузере, затем войдите.';
+   }else{
+     if(result.data?.session)await db.auth.signOut({scope:'local'});
+     $('emailStatus').textContent='Подтвердите адрес электронной почты.';
+   }
+ }catch(err){
+   $('emailStatus').textContent=authMessage(err,mode);
+ }finally{
+   $('emailPassword').value='';emailBusy=false;controls();
+ }
+};
+$('resetDialog').addEventListener('close',()=>{$('resetPassword').value='';$('resetConfirm').value='';$('resetStatus').textContent='';});
+$('resetForm').onsubmit=async e=>{
+ e.preventDefault();
+ if(locked()||!db||!owner())return;
+ const password=$('resetPassword').value;
+ if(!validPassword(password)||password!==$('resetConfirm').value){$('resetStatus').textContent='Пароли должны совпадать и содержать не менее 8 символов.';return;}
+ const account=owner(),mine=epoch;
+ emailBusy=true;controls();
+ try{
+   const {error}=await db.auth.updateUser({password});
+   if(error)throw error;
+   if(owner()===account&&epoch===mine){$('resetDialog').close();notify('Пароль изменён.');}
+ }catch(err){$('resetStatus').textContent=authMessage(err,'reset');}
+ finally{$('resetPassword').value='';$('resetConfirm').value='';emailBusy=false;controls();}
+};
 $('login').onclick = async () => {
   if (locked() || !db || owner()) return;
   try {const text=$('prompt').value;if(text.trim()&&!saveGuestDraft(sessionStorage,text))notify('Черновик не удалось сохранить в браузере. Скопируйте сообщение перед входом.');} catch {}
@@ -1160,10 +1239,12 @@ async function start() {
   const url = new URL(location.href),
     hash = new URLSearchParams(url.hash.slice(1));
   const code = url.searchParams.get('code');
+  const recovery=url.searchParams.get('axion_auth')==='recovery';
+  let exchangedRecovery=false;
   const denied = url.searchParams.get('error') || hash.get('error');
   const legacyToken = hash.has('access_token') || hash.has('refresh_token');
-  if (code || denied || legacyToken) {
-    for (const key of ['code', 'error', 'error_code', 'error_description'])
+  if (code || denied || legacyToken || recovery) {
+    for (const key of ['code', 'error', 'error_code', 'error_description','axion_auth'])
       url.searchParams.delete(key);
     url.hash = '';
     history.replaceState(null, '', url.pathname + url.search);
@@ -1173,7 +1254,7 @@ async function start() {
   try {if(code||denied)restoredDraft=takeGuestDraft(sessionStorage);else clearGuestDraft(sessionStorage);}catch{}
   let authError =
     denied === 'access_denied'
-      ? 'Вход через Google отменён.'
+      ? 'Вход отменён.'
       : denied || legacyToken
         ? 'Не удалось подтвердить вход. Попробуйте снова.'
         : '';
@@ -1194,13 +1275,16 @@ async function start() {
       const { error } = await db.auth.exchangeCodeForSession(code);
       if (error)
         authError = 'Ссылка для входа истекла или была открыта в другом браузере. Войдите снова.';
+      else exchangedRecovery=recovery;
     }
     const { data, error } = await db.auth.getSession();
     if (error) authError = 'Не удалось восстановить вход. Войдите снова.';
     const restoreAllowed=(!data?.session)||(!!code&&!authError&&!denied&&!!data.session);
-    await loadAccount(data?.session || null,restoreAllowed?restoredDraft:'');
+    await loadAccount(data?.session || null,restoreAllowed&&!recovery?restoredDraft:'');
+    if(exchangedRecovery&&!authError&&owner())$('resetDialog').showModal();
     db.auth.onAuthStateChange((event, next) => {
       setTimeout(() => {
+        if(emailBusy)return; // Email actions synchronize their own session before unlocking.
         if (!initialized || owner() !== (next?.user.id || null)) loadAccount(next);
         else {
           session = next;
@@ -1210,7 +1294,7 @@ async function start() {
     });
     if (authError) notify(authError);
   } catch {
-    await loadAccount(null,restoredDraft);
+    await loadAccount(null,recovery?'':restoredDraft);
     notify(
       authError || 'Не удалось подключиться к Supabase. Проверьте соединение и конфигурацию сайта.',
     );
