@@ -144,6 +144,7 @@ export async function generate({ service, target, payload, message, signal, host
             instance: target.instance,
           }));
         message.meta = [
+          target.provider === 'gemini' ? 'Gemini 3.5 Flash-Lite' : '',
           Number.isFinite(e.tokens) ? e.tokens + ' ток.' : '',
           Number.isFinite(e.tps) ? e.tps.toFixed(1) + ' ток/с' : '',
           Number.isFinite(e.total_s) ? seconds(e.total_s * 1000) : '',
