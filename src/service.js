@@ -1,4 +1,5 @@
 import { lease, sameTarget } from './data.js';
+const CLOUD_PATH = '/functions/v1/smart-worker';
 const labels = {
   connecting: 'Подключение',
   offline: 'Сервер выключен',
@@ -63,7 +64,7 @@ export class Backend {
       if (base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co') ||
         base.username || base.password || base.port || base.pathname !== '/') throw Error();
       const target = {
-        provider: 'gemini', instance: 'axion-gemini-cloud', base: base.origin + '/functions/v1/axion-gemini',
+        provider: 'gemini', instance: 'axion-gemini-cloud', base: base.origin + CLOUD_PATH,
         max_tokens: 4096, vision: false
       };
       const { data, error } = await this.db.auth.getSession();
@@ -87,9 +88,9 @@ export class Backend {
         failure = 'Edge Function HTTP ' + r.status + ': ' +
           (Object.hasOwn(knownErrors, info?.error) ? knownErrors[info.error] :
             r.status === 401 ? 'Проверьте авторизацию и настройки JWT функции.' :
-            r.status === 404 ? 'Функция axion-gemini не найдена.' :
+            r.status === 404 ? 'Функция smart-worker не найдена.' :
             r.status === 503 ? 'Функция недоступна. Проверьте deployment и логи.' :
-            'Проверьте логи axion-gemini.');
+            'Проверьте логи функции smart-worker.');
         throw Error();
       }
       const info = await r.json();
@@ -115,7 +116,7 @@ export class Backend {
       this.account().owner === context.owner;
     const base = new URL(this.config.supabaseUrl);
     if (path !== '/api/chat' || options.method !== 'POST' || !valid() ||
-      target.base !== base.origin + '/functions/v1/axion-gemini' ||
+      target.base !== base.origin + CLOUD_PATH ||
       base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co'))
       throw Error('Облачный маршрут недоступен.');
     const { data, error } = await this.db.auth.getSession();
