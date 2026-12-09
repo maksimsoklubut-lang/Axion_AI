@@ -1,0 +1,12 @@
+{
+  "browser": "156.0.8078.79",
+  "checks": [
+    "Local drafts, navigation, favorites, research transfer, no tool or generation requests",
+    "Six target layouts, landscape and short viewport, settings search and reset",
+    "All four cloud models and Auto over smart-worker, actual response model, consent, quota, search, Markdown export and telemetry",
+    "Guest projects isolated from signed-in account",
+    "Cross-tab sign-out aborts the active cloud stream and clears account content"
+  ],
+  "pageErrors": [],
+  "console": []
+}
