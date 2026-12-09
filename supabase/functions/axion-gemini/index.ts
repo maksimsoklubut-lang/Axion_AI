@@ -302,6 +302,21 @@ async function freeCatalog(): Promise<OrModel[]> {
   return result;
 }
 
+const NVIDIA_MODELS: Record<string,{id:string;name:string;max_tokens:number;thinking_modes:string[]}> = {"nv:deepseek-ai/deepseek-v4-pro":{"id":"nv:deepseek-ai/deepseek-v4-pro","name":"DeepSeek V4 Pro","max_tokens":16384,"thinking_modes":["auto","off","high","max"]},"nv:deepseek-ai/deepseek-v4-flash":{"id":"nv:deepseek-ai/deepseek-v4-flash","name":"DeepSeek V4 Flash","max_tokens":16384,"thinking_modes":["auto","off","high","max"]},"nv:nvidia/nemotron-3-ultra-550b-a55b":{"id":"nv:nvidia/nemotron-3-ultra-550b-a55b","name":"Nemotron 3 Ultra 550B","max_tokens":32768,"thinking_modes":["auto","off","medium","high"]},"nv:nvidia/nemotron-3.5-super-vl-120b-a12b":{"id":"nv:nvidia/nemotron-3.5-super-vl-120b-a12b","name":"Nemotron 3.5 Super VL 120B","max_tokens":32768,"thinking_modes":["auto","off","low","high"]},"nv:openai/gpt-oss-120b":{"id":"nv:openai/gpt-oss-120b","name":"GPT-OSS 120B","max_tokens":4096,"thinking_modes":["auto","low","medium","high"]}};
+function nvidiaAllowed(email: unknown) {
+  return typeof email==='string' && env('AXION_NVIDIA_ENABLED')==='true' && env('AXION_NVIDIA_TERMS_CONFIRMED')==='true' &&
+    !!env('NVIDIA_API_KEY') && env('AXION_NVIDIA_ALLOWED_EMAILS').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean).includes(email.toLowerCase());
+}
+function nvidiaThinking(model: string, effort: unknown) {
+  const modes=NVIDIA_MODELS[model]?.thinking_modes;
+  if(typeof effort!=='string'||effort==='auto'||!modes?.includes(effort))return null;
+  return {reasoning_effort:effort==='off'?'none':effort};
+}
+function nvidiaFailure(status:number,headers:Headers|null) {
+  const kind=status===429?'rate_unknown':status===402?'budget':status===401||status===403?'access':'unavailable';
+  return {error:'nvidia_error',upstream_status:status,kind,limit_source:null,retry_at:[429,402,503].includes(status)?retryInfo(headers):null,key_source:'server'};
+}
+
 Deno.serve(async (req) => {
   if (req.headers.get('Origin') !== origin) return json({ error: 'origin' }, 403);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -339,7 +354,9 @@ Deno.serve(async (req) => {
       if(provider!=='openrouter' && provider!=='google')return json({error:'invalid_provider'},400);
       return await manageKey(req,base,admin,user.id,provider);
     }
+    const nvAllowed=nvidiaAllowed(user.email);
     if (req.method === 'GET') {
+      const nvCatalog=nvAllowed?Object.values(NVIDIA_MODELS):[];
       let sources: KeySource[] = [], catalog: OrModel[] = [];
       if (orEnabled()) try {
         sources = await sourceOptions(base,admin,user.id);
@@ -352,7 +369,7 @@ Deno.serve(async (req) => {
       } catch {googleSources=['server'];}
       let advancedReady=false;
       try {advancedReady=(!googleEnabled() || googleManaged) && await advancedAllowed(base,admin,user.id,googleSources[0]||null);} catch {}
-      return json({available:true,google_advanced:advancedReady,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>(!m.startsWith('glm-')||zaiEnabled) && (!advancedGoogleModels.has(m)||advancedReady)),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:11,google_thinking_levels:GOOGLE_LEVELS});
+      return json({available:true,google_advanced:advancedReady,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>(!m.startsWith('glm-')||zaiEnabled) && (!advancedGoogleModels.has(m)||advancedReady)),...catalog.map(m=>m.id),...nvCatalog.map(m=>m.id)],nvidia_models:nvCatalog,nvidia_source:nvAllowed?'server':null,openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:12,google_thinking_levels:GOOGLE_LEVELS});
     }
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
@@ -385,13 +402,18 @@ Deno.serve(async (req) => {
       orKey=await takeKey(base,admin,user.id,source);
       if (!orKey) return json({error:'key_source_changed'},409);
     }
-    const model = isOr ? orModel!.id : chooseModel(payload.cloud_model, estimate);
+    const isNv=typeof payload.cloud_model==='string' && payload.cloud_model.startsWith('nv:');
+    const nvModel=isNv && Object.hasOwn(NVIDIA_MODELS,payload.cloud_model)?NVIDIA_MODELS[payload.cloud_model]:null;
+    if(isNv && (!nvAllowed||payload.nvidia_consent!==true))return json({error:'nvidia_not_allowed'},403);
+    if(isNv && !nvModel)return json({error:'invalid_model'},400);
+    if(isNv && estimate>32000)return json({error:'model_context_limit'},400);
+    const model = isOr ? orModel!.id : isNv ? nvModel!.id : chooseModel(payload.cloud_model, estimate);
     if (!model) return json({ error: 'invalid_model' }, 400);
     const isZai = model.startsWith('glm-');
     if (isZai && !zaiEnabled) return json({ error: 'invalid_model' }, 400);
     if (model.startsWith('gemma-') && estimate > 14400)
       return json({ error: 'model_context_limit' }, 400);
-    const isGoogle=!isOr && !isZai;
+    const isGoogle=!isOr && !isZai && !isNv;
     let googleSource: KeySource | null = isGoogle?'server':null, googleKey=key;
     if(isGoogle && payload.google_source!==undefined) {
       if(payload.google_consent!==true)return json({error:'google_consent_required'},403);
@@ -406,10 +428,10 @@ Deno.serve(async (req) => {
     // Legacy clients without explicit Google consent always use only the original server key.
     if (!isOr) {
     const requestId = crypto.randomUUID();
-    const reserve = await fetch(base + '/rest/v1/rpc/' + (isZai ? 'axion_zai_reserve' : 'axion_cloud_reserve'), {
+    const reserve = await fetch(base + '/rest/v1/rpc/' + (isNv ? 'axion_nvidia_reserve' : isZai ? 'axion_zai_reserve' : 'axion_cloud_reserve'), {
       method: 'POST',
       headers: { apikey: admin, Authorization: 'Bearer ' + admin, 'Content-Type': 'application/json' },
-      body: JSON.stringify(isZai ? { p_user: user.id, p_request: requestId, p_input: estimate } : { p_user: user.id, p_model: quotaModel(model), p_input: estimate }),
+      body: JSON.stringify(isZai || isNv ? { p_user: user.id, p_request: requestId, p_input: estimate } : { p_user: user.id, p_model: quotaModel(model), p_input: estimate }),
       signal: AbortSignal.timeout(8000),
     });
     if (!reserve.ok) return json({ error: 'quota_unavailable' }, 503);
@@ -428,13 +450,14 @@ Deno.serve(async (req) => {
     const googleConfig=isGoogle?googleThinking(model,requestedThinking):null;
     const orConfig=isOr?orThinking(orModel!.thinking_modes,requestedThinking):null;
     const glmOn=payload.cloud_model==='glm-4.7-flash-thinking'||['on','light','low','medium','high','xhigh'].includes(requestedThinking);
-    const thinkingMode=isGoogle?(googleConfig?.thinkingLevel.toLowerCase()||'auto'):isOr?(orConfig?.effort==='none'?'off':orConfig?.effort||('enabled' in (orConfig||{})?'on':'auto')):isZai?(glmOn?'on':'off'):'auto';
-    const cap = isOr ? Math.min(orModel!.max_tokens,orModel!.context-estimate) : isZai ? 131072 : 4096;
+    const nvConfig=isNv?nvidiaThinking(model,requestedThinking):null;
+    const thinkingMode=isNv?(nvConfig?.reasoning_effort==='none'?'off':nvConfig?.reasoning_effort||'auto'):isGoogle?(googleConfig?.thinkingLevel.toLowerCase()||'auto'):isOr?(orConfig?.effort==='none'?'off':orConfig?.effort||('enabled' in (orConfig||{})?'on':'auto')):isZai?(glmOn?'on':'off'):'auto';
+    const cap = isNv ? nvModel!.max_tokens : isOr ? Math.min(orModel!.max_tokens,orModel!.context-estimate) : isZai ? 131072 : 4096;
     const max = Math.min(cap, Math.max(64, Number(payload.max_new_tokens) || cap));
     const contents = input.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const start = Date.now();
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), isOr ? 120000 : isZai ? 135000 : 95000);
+    const timer = setTimeout(() => abort.abort(), isNv || isOr ? 120000 : isZai ? 135000 : 95000);
     req.signal.addEventListener('abort', () => abort.abort(), { once: true });
     let upstream: Response;
     try {
@@ -446,6 +469,13 @@ Deno.serve(async (req) => {
             ...(orConfig ? {reasoning:orConfig} : {}),
             messages:[{role:'system',content:'You are an AI assistant in Axion. Answer in the user language. Do not claim access to local files, tools or live web search.'},...input.map(m=>({role:m.role,content:m.content}))]}),
           signal:abort.signal,redirect:'error',
+        });
+      } else if(isNv) {
+        upstream=await fetch('https://integrate.api.nvidia.com/v1/chat/completions',{
+          method:'POST',headers:{Authorization:'Bearer '+env('NVIDIA_API_KEY'),'Content-Type':'application/json',Accept:'text/event-stream'},
+          body:JSON.stringify({model:nvModel!.id.slice(3),stream:true,max_tokens:Math.floor(max),...(nvConfig||{}),
+            messages:[{role:'system',content:'You are an AI assistant in Axion. Answer in the user language. Do not claim access to local files, tools or live web search.'},...input.map(m=>({role:m.role,content:m.content}))]}),
+          signal:abort.signal,redirect:'error'
         });
       } else if (isZai) {
         upstream = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
@@ -464,7 +494,12 @@ Deno.serve(async (req) => {
         }),
         signal: abort.signal,
       });
-    } catch { clearTimeout(timer); return json({ error: 'upstream_unavailable' }, 502); }
+    } catch { clearTimeout(timer); return json(isNv?nvidiaFailure(502,null):{error:'upstream_unavailable'},502); }
+    if(isNv && (!upstream.ok || !upstream.body || !upstream.headers.get('Content-Type')?.toLowerCase().includes('text/event-stream'))) {
+      clearTimeout(timer);await upstream.body?.cancel().catch(()=>{});
+      const code=[401,402,403,429,503].includes(upstream.status)?upstream.status:upstream.status===202?503:502;
+      return json(nvidiaFailure(code,upstream.headers),code);
+    }
     if (!upstream.ok || !upstream.body) {
       if (isOr || isGoogle) {
         try {
@@ -481,21 +516,21 @@ Deno.serve(async (req) => {
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         let content = '', reason = '', remainder = '', finish = '', tokens: number | undefined, inputTokens: number | undefined, thoughtTokens: number | undefined;
-        let streamFailure: ReturnType<typeof orFailure> | ReturnType<typeof googleFailure> | null = null;
+        let streamFailure: ReturnType<typeof orFailure> | ReturnType<typeof googleFailure> | ReturnType<typeof nvidiaFailure> | null = null;
         const emit = (event: unknown) => controller.enqueue(enc.encode(JSON.stringify(event) + '\n'));
         function parse(block: string) {
           const data = block.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n');
           if (!data || data === '[DONE]') return;
           const e = JSON.parse(data);
           if (e.error) {
-            if (isOr || isGoogle) {
+            if (isOr || isGoogle || isNv) {
               const code=Number(e.error.code);
               const status=[401,402,403,429,503].includes(code)?code:502;
-              streamFailure=isOr?orFailure(status,e.error,upstream.headers,orSource):googleFailure(status,e.error,upstream.headers,googleSource);
+              streamFailure=isNv?nvidiaFailure(status,upstream.headers):isOr?orFailure(status,e.error,upstream.headers,orSource):googleFailure(status,e.error,upstream.headers,googleSource);
             }
             throw Error('upstream');
           }
-          if (isZai || isOr) {
+          if (isZai || isOr || isNv) {
             const c = e.choices?.[0], d = c?.delta;
             const thought = d?.reasoning_content ?? d?.reasoning;
             if (typeof thought === 'string' && thought) {
@@ -532,7 +567,7 @@ Deno.serve(async (req) => {
           if (Number.isFinite(e.usageMetadata?.thoughtsTokenCount)) thoughtTokens=e.usageMetadata.thoughtsTokenCount;
         }
         try {
-          emit({ type: 'start', model, thinking_mode:thinkingMode, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
+          emit({ type: 'start', model, thinking_mode:thinkingMode, ...(isNv?{key_source:'server'}:isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -544,7 +579,7 @@ Deno.serve(async (req) => {
           }
           parse(remainder + dec.decode());
           if (!content || !finish) throw Error('empty_or_interrupted');
-          emit({ type: 'done', content, reason, tokens, input_tokens:inputTokens, reasoning_tokens:thoughtTokens, thinking_mode:thinkingMode, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
+          emit({ type: 'done', content, reason, tokens, input_tokens:inputTokens, reasoning_tokens:thoughtTokens, thinking_mode:thinkingMode, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr || isNv ? 'stop' : 'STOP'), artifacts: [], model, ...(isNv?{key_source:'server'}:isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
           controller.close();
         } catch { try { emit({ type: 'error', ...(streamFailure || {}) }); controller.close(); } catch { /* disconnected */ } }
         finally { clearTimeout(timer); await reader.cancel().catch(() => {}); }

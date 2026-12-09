@@ -1,7 +1,7 @@
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
-import { mountWorkspace } from './src/workspace/workspace.js?v=simple-1';
-import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=3';
-import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=simple-1';
+import { mountWorkspace } from './src/workspace/workspace.js?v=nvidia-1';
+import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=4';
+import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=nvidia-1';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -20,7 +20,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=simple-1';
+import { Backend } from './src/service.js?v=nvidia-1';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -106,7 +106,7 @@ function advisory() {
   const route=routeTarget();
   if(owner() && !conflict && route?.provider==='gemini' && routeKeySource(selectedModel,route) && chatTarget()) {
     const failure=service?.openrouterFailure?.(selectedModel,route);
-    foot.textContent=(keyProvider(selectedModel)==='google'?'Google AI Studio':'OpenRouter')+' · '+keySourceName(routeKeySource(selectedModel,route))+' Key · '+(failure?failureText(failure):'Квота не проверена');
+    foot.textContent=(keyProvider(selectedModel)==='nvidia'?'NVIDIA NIM':keyProvider(selectedModel)==='google'?'Google AI Studio':'OpenRouter')+' · '+keySourceName(routeKeySource(selectedModel,route))+' Key · '+(failure?failureText(failure):'Квота не проверена');
     if(failure){
       const choose=button('Другая модель',null,'text-link');
       choose.textContent='Другая модель';choose.onclick=()=>$('composerModel').click();
@@ -903,7 +903,7 @@ async function send(options = {}) {
       notify('Облачный режим не поддерживает вложения.');
       return;
     }
-    if (cloudConsentEpoch !== epoch && !selectedModel.startsWith('or:')) {
+    if (cloudConsentEpoch !== epoch && !selectedModel.startsWith('or:') && !selectedModel.startsWith('nv:')) {
       if (
         !window.confirm(
           'Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены выбранному облачному провайдеру (Google, Z.ai или OpenRouter). Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?',
@@ -920,10 +920,12 @@ async function send(options = {}) {
         : selectedModel
       : undefined;
   const isOr = cloudModel?.startsWith('or:');
+  const isNv=cloudModel?.startsWith('nv:');
   const isGoogle=target.provider==='gemini' && keyProvider(cloudModel)==='google';
   const googleSource=isGoogle?target.googleSource:null;
-  const backoff=(isOr||isGoogle)?service?.openrouterBackoff?.(cloudModel,target):null;
+  const backoff=(isOr||isGoogle||isNv)?service?.openrouterBackoff?.(cloudModel,target):null;
   if(backoff){notify(failureText(backoff));advisory();return;}
+  if(isNv && (!target.nvidiaSource || !window.confirm('NVIDIA NIM — только разработка и тестирование. Текст и история передаются NVIDIA. Не отправляйте конфиденциальную информацию. Продолжить тестовый запрос?')))return;
   if (isOr && (!target.openrouterSource || !window.confirm('Текст и история передаются OpenRouter и выбранному провайдеру. Источник ключа: '+({personal:'личный',community:'общественный',server:'серверный'}[target.openrouterSource] || 'неизвестный')+'. Владелец ключа может видеть статистику; настройки аккаунта провайдера могут влиять на конфиденциальность. Продолжить?'))) return;
   if(isGoogle && googleSource && !window.confirm('Google AI Studio · источник ключа: '+keySourceName(googleSource)+'. История передаётся Google; тариф и правила обработки данных зависят от проекта владельца. Не отправляйте конфиденциальную информацию. Продолжить?'))return;
   const advancedGoogle=isGoogle && isAdvancedGoogle(cloudModel);
@@ -951,13 +953,14 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=simple-1'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=nvidia-1'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
       messages: requestMessages(c.messages, target),
       ...(routedModel ? { cloud_model: routedModel } : {}),
       ...(isOr ? {openrouter_consent:true,openrouter_source:target.openrouterSource} : {}),
+      ...(isNv?{nvidia_consent:true}:{}),
       ...(isGoogle && googleSource?{google_consent:true,google_source:googleSource,...(advancedGoogle?{google_advanced_consent:true}:{})}:{}),
       chat_id: c.id,
       reasoning_effort: reasoningEffort,
@@ -977,7 +980,7 @@ async function send(options = {}) {
       content: '',
       reason: '',
       incomplete: true,
-      ...(target.provider === 'gemini' ? { meta: isOr ? 'OpenRouter · облако' : cloudModel === 'glm-4.7-flash' ? 'Z.ai · облако' : 'Google AI · облако' } : {}),
+      ...(target.provider === 'gemini' ? { meta: isNv?'NVIDIA NIM · тест':isOr ? 'OpenRouter · облако' : cloudModel === 'glm-4.7-flash' ? 'Z.ai · облако' : 'Google AI · облако' } : {}),
     };
     c.messages.push(m);
     requested = true;
