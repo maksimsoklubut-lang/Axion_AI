@@ -1,3 +1,4 @@
+import { modelName } from './workspace/registry.js';
 import { el, preference } from './ui.js';
 import {
   author,
@@ -49,6 +50,7 @@ export async function generate({ service, target, payload, message, signal, host
     last = '',
     reasonOpen = false;
   message.activity = [];
+  message.metrics = {};
   function record(label, detail = '') {
     const key = label + '\n' + detail;
     if (last === key) return;
@@ -95,19 +97,21 @@ export async function generate({ service, target, payload, message, signal, host
     }
   }
   const sources = new Map();
-  const cloudNames = {
-    'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
-    'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite',
-    'gemma-4-26b-a4b-it': 'Gemma 4 26B-A4B',
-    'gemma-4-31b-it': 'Gemma 4 31B',
-  };
-  let cloudName = 'Gemini 3.5 Flash-Lite';
+  let actualModel = '';
   function receive(e) {
     if (done || !e || typeof e !== 'object') return;
+    if ((e.type === 'start' || e.type === 'done') && typeof e.model === 'string')
+      actualModel = e.model.slice(0, 100);
+    if (
+      ['delta', 'snapshot', 'done'].includes(e.type) &&
+      !Number.isFinite(message.metrics.ttft) &&
+      typeof e.content === 'string' &&
+      e.content
+    )
+      message.metrics.ttft = elapsed();
     if (e.type === 'error') throw Error('Сервер сообщил об ошибке генерации.');
     if (e.type === 'start') {
-      if (target.provider === 'gemini' && Object.hasOwn(cloudNames, e.model)) cloudName = cloudNames[e.model];
-      record('Подготовка контекста', target.provider === 'gemini' ? cloudName : '');
+      record('Подготовка контекста', modelName(actualModel) || actualModel);
       return;
     }
     for (const s of cleanSources(e.sources)) sources.set(s.url, s);
@@ -151,8 +155,18 @@ export async function generate({ service, target, payload, message, signal, host
             type: f.type,
             instance: target.instance,
           }));
+        for (const [field, value] of [
+          ['input', e.input_tokens],
+          ['output', e.tokens],
+          ['tps', e.tps],
+        ])
+          if (Number.isFinite(value)) message.metrics[field] = value;
         message.meta = [
-          target.provider === 'gemini' ? (Object.hasOwn(cloudNames, e.model) ? cloudNames[e.model] : cloudName) : '',
+          modelName(actualModel) ||
+            actualModel ||
+            (target.provider === 'gemini'
+              ? 'Google AI · модель не указана'
+              : 'Kaggle · модель не указана'),
           Number.isFinite(e.tokens) ? e.tokens + ' ток.' : '',
           Number.isFinite(e.tps) ? e.tps.toFixed(1) + ' ток/с' : '',
           Number.isFinite(e.total_s) ? seconds(e.total_s * 1000) : '',
@@ -206,6 +220,8 @@ export async function generate({ service, target, payload, message, signal, host
     thinking(false);
     flush();
     dot.remove();
+    message.metrics.duration = elapsed();
+    message.metrics.model = actualModel;
     message.thinkingMs = thinkingTotal;
     message.sources = [...sources.values()];
   }

@@ -1,3 +1,4 @@
+import {cloudIds} from './workspace/registry.js';
 import { lease, sameTarget } from './data.js';
 const CLOUD_PATH = '/functions/v1/smart-worker';
 const labels = {
@@ -95,8 +96,10 @@ export class Backend {
       }
       const info = await r.json();
       if (!info.available) { failure = 'Edge Function вернула неожиданный ответ проверки.'; throw Error(); }
-      const known = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it'];
-      target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : [known[0]];
+      const known = cloudIds;
+      target.modelSelection = Array.isArray(info.models);
+      target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : known.filter(id => id === info.model);
+      if (target.modelSelection && !target.models.length) {failure='Облачный сервер не объявил поддерживаемые модели.';throw Error();}
       if (valid() && !this.live()) {
         this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 180000 };
         this.cloudStatus = { owner: context.owner, epoch: context.epoch, text: 'Облачный API доступен.' };
@@ -115,12 +118,14 @@ export class Backend {
     const valid = () => context.owner && this.account().epoch === context.epoch &&
       this.account().owner === context.owner;
     const base = new URL(this.config.supabaseUrl);
-    if (path !== '/api/chat' || options.method !== 'POST' || !valid() ||
+    const available = () => !this.live() && sameTarget(this.cloudLive(), target);
+    if (path !== '/api/chat' || options.method !== 'POST' || !valid() || !available() ||
       target.base !== base.origin + CLOUD_PATH ||
       base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co'))
       throw Error('Облачный маршрут недоступен.');
     const { data, error } = await this.db.auth.getSession();
     if (error || !valid() || data.session?.user.id !== context.owner) throw Error('Войдите снова.');
+    if (!available()) throw Error('Облачный маршрут изменился. Выберите доступную модель.');
     options.signal?.throwIfAborted();
     const response = await fetch(target.base, {
       ...options, headers: {
