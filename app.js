@@ -1,6 +1,6 @@
-import { mountWorkspace } from './src/workspace/workspace.js?v=community-2';
-import { keySourceName, failureText } from './src/openrouter-status.js?v=2';
-import { canSelect, cloudRequestModel, outputCap, supportsThinking } from './src/workspace/registry.js?v=community-2';
+import { mountWorkspace } from './src/workspace/workspace.js?v=community-3';
+import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=3';
+import { canSelect, cloudRequestModel, outputCap, supportsThinking } from './src/workspace/registry.js?v=community-3';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -19,7 +19,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=community-2';
+import { Backend } from './src/service.js?v=community-3';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -102,9 +102,9 @@ function advisory() {
           ? 'Сервер недоступен · история доступна'
           : 'Проверяйте важную информацию';
   const route=routeTarget();
-  if(owner() && !conflict && selectedModel.startsWith('or:') && route?.openrouterSource && chatTarget()) {
+  if(owner() && !conflict && route?.provider==='gemini' && routeKeySource(selectedModel,route) && chatTarget()) {
     const failure=service?.openrouterFailure?.(selectedModel,route);
-    foot.textContent='OpenRouter · '+keySourceName(route.openrouterSource)+' Key · '+(failure?failureText(failure):'Квота не проверена');
+    foot.textContent=(keyProvider(selectedModel)==='google'?'Google AI Studio':'OpenRouter')+' · '+keySourceName(routeKeySource(selectedModel,route))+' Key · '+(failure?failureText(failure):'Квота не проверена');
     if(failure){
       const choose=button('Другая модель',null,'text-link');
       choose.textContent='Другая модель';choose.onclick=()=>$('composerModel').click();
@@ -896,9 +896,12 @@ async function send(options = {}) {
         : selectedModel
       : undefined;
   const isOr = cloudModel?.startsWith('or:');
-  const backoff=isOr?service?.openrouterBackoff?.(cloudModel,target):null;
+  const isGoogle=target.provider==='gemini' && keyProvider(cloudModel)==='google';
+  const googleSource=isGoogle?target.googleSource:null;
+  const backoff=(isOr||isGoogle)?service?.openrouterBackoff?.(cloudModel,target):null;
   if(backoff){notify(failureText(backoff));advisory();return;}
   if (isOr && (!target.openrouterSource || !window.confirm('Текст и история передаются OpenRouter и выбранному провайдеру. Источник ключа: '+({personal:'личный',community:'общественный',server:'серверный'}[target.openrouterSource] || 'неизвестный')+'. Владелец ключа может видеть статистику; настройки аккаунта провайдера могут влиять на конфиденциальность. Продолжить?'))) return;
+  if(isGoogle && googleSource && !window.confirm('Google AI Studio · источник ключа: '+keySourceName(googleSource)+'. История передаётся Google; тариф и правила обработки данных зависят от проекта владельца. Не отправляйте конфиденциальную информацию. Продолжить?'))return;
   const reasoningEffort = $('thinking').value;
   const routedModel = cloudRequestModel(cloudModel, target, reasoningEffort);
   const job = begin('generation');
@@ -922,13 +925,14 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=community-2'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=community-3'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
       messages: requestMessages(c.messages, target),
       ...(routedModel ? { cloud_model: routedModel } : {}),
       ...(isOr ? {openrouter_consent:true,openrouter_source:target.openrouterSource} : {}),
+      ...(isGoogle && googleSource?{google_consent:true,google_source:googleSource}:{}),
       chat_id: c.id,
       reasoning_effort: reasoningEffort,
       web_mode: $('search').value,
@@ -1177,7 +1181,7 @@ workspace = mountWorkspace({
   locked,
   route: routeTarget,
   local: live,
-  community: (action,values) => service.community(action,values,accountLife.signal),
+  community: (action,values,provider) => service.community(action,values,accountLife.signal,provider),
   openrouterFailure:(model,route)=>service?.openrouterFailure?.(model,route),
   localState: () => service?.label || 'Подключение',
   model: () => selectedModel,

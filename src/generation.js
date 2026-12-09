@@ -1,5 +1,5 @@
-import { modelName } from './workspace/registry.js?v=community-2';
-import { keySourceName, failureText } from './openrouter-status.js?v=2';
+import { modelName } from './workspace/registry.js?v=community-3';
+import { keySourceName, failureText, keyProvider } from './openrouter-status.js?v=3';
 import { el, preference } from './ui.js';
 import {
   author,
@@ -110,11 +110,11 @@ export async function generate({ service, target, payload, message, signal, host
       e.content
     )
       message.metrics.ttft = elapsed();
-    if ((e.type==='start'||e.type==='done') && payload.cloud_model?.startsWith('or:') && keySourceName(e.key_source)) {
+    if ((e.type==='start'||e.type==='done') && keyProvider(payload.cloud_model) && keySourceName(e.key_source)) {
       actualKeySource=e.key_source;
     }
     if (e.type === 'error') {
-      const f=e.error==='openrouter_error'?service.recordOpenrouterFailure?.(e.upstream_status,e,payload.cloud_model,target):null;
+      const f=['openrouter_error','google_error'].includes(e.error)?service.recordOpenrouterFailure?.(e.upstream_status,e,payload.cloud_model,target):null;
       throw Error(f?failureText(f):'Сервер сообщил об ошибке генерации.');
     }
     if (e.type === 'start') {
@@ -168,14 +168,14 @@ export async function generate({ service, target, payload, message, signal, host
           ['tps', e.tps],
         ])
           if (Number.isFinite(value)) message.metrics[field] = value;
-        if(payload.cloud_model?.startsWith('or:'))service.clearOpenrouterFailure?.(payload.cloud_model,target);
+        if(keyProvider(payload.cloud_model))service.clearOpenrouterFailure?.(payload.cloud_model,target);
         message.meta = [
           modelName(actualModel, target) ||
             actualModel ||
             (target.provider === 'gemini'
               ? 'Google AI · модель не указана'
               : 'Kaggle · модель не указана'),
-          payload.cloud_model?.startsWith('or:') ? (actualKeySource?keySourceName(actualKeySource)+' Key':'Источник ключа не подтверждён') : '',
+          keyProvider(payload.cloud_model) ? (actualKeySource?keySourceName(actualKeySource)+' Key':'Источник ключа не подтверждён') : '',
           Number.isFinite(e.tokens) ? e.tokens + ' ток.' : '',
           Number.isFinite(e.tps) ? e.tps.toFixed(1) + ' ток/с' : '',
           Number.isFinite(e.total_s) ? seconds(e.total_s * 1000) : '',

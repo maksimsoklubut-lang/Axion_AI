@@ -13,3 +13,7 @@ Community mode is stored but **not used by default**. Only after written provide
 ## v2: key source and quota diagnostics
 
 Update frontend and redeploy the entire `smart-worker` index.ts (router version 8); no SQL migration or new secrets. The source label under a new answer is emitted by the server, not inferred from the catalog. Older replies cannot be attributed retroactively. The source list is configuration/permission availability only, not a balance or remaining requests. An HTTP or SSE error returns only allow-listed limit metadata and retry time if reported. The browser remembers recent failures for the current account session; confirmed retry times are honored, otherwise a 30-second local backoff applies to 429. Scope is account-wide across the selected source only for explicit account-rate metadata; otherwise model-specific (budget/access messages also displayed across models of that source). Reloading or replacing a key can clear client state. This is not a distributed limiter. No request is retried or automatically re-routed to a second credential. Existing authorized priority and revoke rules are unchanged. Users can choose GLM/Gemini or Kaggle when available, with normal provider consent. Free-only and privacy restrictions unchanged.
+
+## Google AI Studio (v3)
+
+See [GOOGLE_KEYS_SETUP.md](GOOGLE_KEYS_SETUP.md). Requires a separate SQL migration; existing OpenRouter configuration and ciphertext are retained.

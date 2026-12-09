@@ -46,16 +46,25 @@ async function boundedBody(req: Request) {
 }
 
 type KeySource = 'personal' | 'community' | 'server';
+type KeyProvider = 'openrouter' | 'google';
 const keyTable = 'axion_community_keys';
 const metaFields = 'mode,updated_at,personal_attempts,community_attempts';
-function donorId() {
-  const id = env('AXION_COMMUNITY_DONOR_ID');
-  return env('AXION_OPENROUTER_COMMUNITY_ENABLED') === 'true' &&
+function donorId(provider: KeyProvider='openrouter') {
+  const id = env(provider==='google'?'AXION_GOOGLE_COMMUNITY_DONOR_ID':'AXION_COMMUNITY_DONOR_ID');
+  return env(provider==='google'?'AXION_GOOGLE_COMMUNITY_ENABLED':'AXION_OPENROUTER_COMMUNITY_ENABLED') === 'true' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id : '';
 }
 function orEnabled() {
   return env('AXION_OPENROUTER_ENABLED') === 'true' && !!env('AXION_KEY_ENCRYPTION_KEY');
 }
+// Enable only after reviewing Gemini API terms, access eligibility, billing and privacy.
+function googleEnabled() {
+  return env('AXION_GOOGLE_KEYS_ENABLED')==='true' && env('AXION_GOOGLE_TERMS_CONFIRMED')==='true' && !!env('AXION_KEY_ENCRYPTION_KEY');
+}
+function managedEnabled(provider: KeyProvider) {return provider==='google'?googleEnabled():orEnabled();}
+function tableFor(provider: KeyProvider) {return provider==='google'?'axion_google_keys':keyTable;}
+function serverKey(provider: KeyProvider) {return env(provider==='google'?'GEMINI_API_KEY':'OPENROUTER_API_KEY');}
+function keyAAD(owner: string,provider: KeyProvider) {return provider==='google'?'google:'+owner:owner;}
 function bytes64(b: Uint8Array) { return btoa(String.fromCharCode(...b)); }
 function from64(s: string) { return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
 async function masterKey() {
@@ -82,25 +91,29 @@ async function database(base: string, admin: string, path: string, method='GET',
   const raw = await result.text();
   return raw ? JSON.parse(raw) : null;
 }
-async function keyMeta(base: string, admin: string, owner: string) {
-  const rows = await database(base, admin, keyTable+'?owner=eq.'+encodeURIComponent(owner)+'&select='+metaFields);
+async function keyMeta(base: string, admin: string, owner: string,provider: KeyProvider='openrouter') {
+  const rows = await database(base, admin, tableFor(provider)+'?owner=eq.'+encodeURIComponent(owner)+'&select='+metaFields);
   return rows[0] || null;
 }
-async function sourceOptions(base: string, admin: string, owner: string): Promise<KeySource[]> {
+async function sourceOptions(base: string, admin: string, owner: string,provider: KeyProvider='openrouter'): Promise<KeySource[]> {
   const sources: KeySource[] = [];
-  const own = await keyMeta(base, admin, owner);
-  if (own && ['personal','shared'].includes(own.mode)) sources.push('personal');
-  const donor = donorId();
-  if (donor && donor !== owner && (await keyMeta(base, admin, donor))?.mode === 'shared') sources.push('community');
-  if (env('OPENROUTER_API_KEY')) sources.push('server');
+  if (managedEnabled(provider)) {
+    const own=await keyMeta(base,admin,owner,provider);
+    if(own && ['personal','shared'].includes(own.mode))sources.push('personal');
+    const donor=donorId(provider);
+    if(donor && donor!==owner && (await keyMeta(base,admin,donor,provider))?.mode==='shared')sources.push('community');
+  }
+  if(serverKey(provider))sources.push('server');
   return sources;
 }
-async function availableSource(base: string, admin: string, owner: string): Promise<KeySource | null> {
-  const own=await keyMeta(base,admin,owner);
-  if(own && ['personal','shared'].includes(own.mode))return 'personal';
-  const donor=donorId();
-  if(donor && donor!==owner && (await keyMeta(base,admin,donor))?.mode==='shared')return 'community';
-  return env('OPENROUTER_API_KEY')?'server':null;
+async function availableSource(base: string, admin: string, owner: string,provider: KeyProvider='openrouter'): Promise<KeySource | null> {
+  if(managedEnabled(provider)) {
+    const own=await keyMeta(base,admin,owner,provider);
+    if(own && ['personal','shared'].includes(own.mode))return 'personal';
+    const donor=donorId(provider);
+    if(donor && donor!==owner && (await keyMeta(base,admin,donor,provider))?.mode==='shared')return 'community';
+  }
+  return serverKey(provider)?'server':null;
 }
 // Only allow-listed metadata is returned, never upstream messages, keys or provider raw payloads.
 const limitSources = new Set([
@@ -128,6 +141,17 @@ function orFailure(status: number, error: any, headers: Headers | null, source: 
   const retry_at = [429,402,503].includes(status) ? retryInfo(headers) : null;
   return {error:'openrouter_error',upstream_status:status,kind,limit_source,retry_at,key_source:source};
 }
+function googleFailure(status: number,error: any,headers: Headers | null,source: KeySource | null) {
+  const now=Date.now();
+  const kind=status===429?'rate_unknown':status===402?'budget':
+    status===401||status===403?'access':'unavailable';
+  const delays=(Array.isArray(error?.details)?error.details:[]).filter((d:any)=>d?.['@type']==='type.googleapis.com/google.rpc.RetryInfo')
+    .map((d:any)=>typeof d.retryDelay==='string' && /^\d+(?:\.\d+)?s$/.test(d.retryDelay)?Number(d.retryDelay.slice(0,-1))*1000:NaN)
+    .filter((d:number)=>Number.isFinite(d)&&d>0&&d<=7*86400000);
+  const retry=retryInfo(headers,now);
+  const retry_at=[429,402,503].includes(status)?Math.max(retry||0,...delays.map((d:number)=>now+d))||null:null;
+  return {error:'google_error',upstream_status:status,kind,limit_source:null,retry_at,key_source:source};
+}
 async function boundedError(response: Response) {
   const reader = response.body?.getReader();
   if (!reader) return null;
@@ -144,45 +168,51 @@ async function boundedError(response: Response) {
     return JSON.parse(raw+decoder.decode())?.error || null;
   } catch {return null;} finally {await reader.cancel().catch(()=>{});}
 }
-async function takeKey(base: string, admin: string, owner: string, source: KeySource) {
-  if (source === 'server') return env('OPENROUTER_API_KEY');
-  const donor = source === 'community' ? donorId() : owner;
+async function takeKey(base: string, admin: string, owner: string, source: KeySource,provider: KeyProvider='openrouter') {
+  if (source === 'server') return serverKey(provider);
+  if (!managedEnabled(provider)) return '';
+  const donor = source === 'community' ? donorId(provider) : owner;
   if (!donor || (source === 'community' && donor === owner)) return '';
-  const rows = await database(base, admin, 'rpc/axion_take_openrouter_key', 'POST',
+  const rows = await database(base, admin, (provider==='google'?'rpc/axion_take_google_key':'rpc/axion_take_openrouter_key'), 'POST',
     {p_owner:donor,p_requester:owner,p_shared:source==='community'});
   const row = rows?.[0];
-  return row ? await unseal(row.ciphertext, donor) : '';
+  return row ? await unseal(row.ciphertext, keyAAD(donor,provider)) : '';
 }
-async function manageKey(req: Request, base: string, admin: string, owner: string) {
+async function manageKey(req: Request, base: string, admin: string, owner: string,provider: KeyProvider='openrouter') {
+  const google=provider==='google';
+  const table=tableFor(provider);
+  if(google && !googleEnabled()) return json({key:null,enabled:false,google_sources:[],google_source:null,community_enabled:false,community_pilot:false});
   if (req.method === 'POST') {
     let payload;
     try { payload = await boundedBody(req); } catch { return json({error:'invalid_body'},400); }
     const action = payload?.action;
-    const filter = keyTable+'?owner=eq.'+encodeURIComponent(owner);
+    const filter = table+'?owner=eq.'+encodeURIComponent(owner);
     if (action === 'delete') {
       await database(base,admin,filter,'DELETE',undefined,'return=minimal');
     } else if (action === 'mode') {
       if (!['personal','shared','paused'].includes(payload.mode)) return json({error:'invalid_mode'},400);
       if (payload.mode === 'shared' && payload.share_consent !== true) return json({error:'consent_required'},400);
-      const old = await keyMeta(base,admin,owner);
+      if (google && payload.mode==='shared' && payload.billing_ack!==true) return json({error:'consent_required'},400);
+      const old = await keyMeta(base,admin,owner,provider);
       if (!old) return json({error:'no_key'},404);
       await database(base,admin,filter,'PATCH',{mode:payload.mode,updated_at:new Date().toISOString()},'return=minimal');
     } else if (action === 'save') {
-      if (!orEnabled()) return json({error:'openrouter_disabled'},503);
+      if (!managedEnabled(provider)) return json({error:'provider_disabled'},503);
+      if (google && payload.billing_ack!==true) return json({error:'consent_required'},400);
       const key = typeof payload.key === 'string' ? payload.key.trim() : '';
-      if (!/^sk-or-v1-[A-Za-z0-9_-]{20,200}$/.test(key)) return json({error:'invalid_key'},400);
-      const check = await fetch('https://openrouter.ai/api/v1/key',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(6000),redirect:'error'});
+      if (google ? !/^[A-Za-z0-9_-]{20,200}$/.test(key) || key.startsWith('sk-or-') : !/^sk-or-v1-[A-Za-z0-9_-]{20,200}$/.test(key)) return json({error:'invalid_key'},400);
+      const check = await fetch(google?'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1':'https://openrouter.ai/api/v1/key',{headers:google?{'x-goog-api-key':key}:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(6000),redirect:'error'});
       await check.body?.cancel().catch(()=>{});
       if (!check.ok) return json({error:'key_validation_failed'},check.status===401 || check.status===403 ? 400 : 502);
-      await database(base,admin,keyTable+'?on_conflict=owner','POST',
-        {owner,ciphertext:await seal(key,owner),mode:'personal',updated_at:new Date().toISOString()},
+      await database(base,admin,table+'?on_conflict=owner','POST',
+        {owner,ciphertext:await seal(key,keyAAD(owner,provider)),mode:'personal',updated_at:new Date().toISOString()},
         'resolution=merge-duplicates,return=minimal');
     } else return json({error:'invalid_action'},400);
   }
-  const sources=orEnabled() ? await sourceOptions(base,admin,owner) : [];
-  return json({key:await keyMeta(base,admin,owner), enabled:orEnabled(),
-    openrouter_sources:sources,openrouter_source:sources[0] || null,
-    community_enabled:orEnabled() && donorId()===owner, community_pilot:orEnabled() && !!donorId()});
+  const sources=managedEnabled(provider)?await sourceOptions(base,admin,owner,provider):[];
+  return json({key:await keyMeta(base,admin,owner,provider), enabled:managedEnabled(provider),
+    [provider+'_sources']:sources,[provider+'_source']:sources[0] || null,
+    community_enabled:managedEnabled(provider) && donorId(provider)===owner, community_pilot:managedEnabled(provider) && !!donorId(provider)});
 }
 type OrModel = {id:string; name:string; max_tokens:number; context:number; reasoning:boolean};
 let orCache: {until:number; models:OrModel[]} | null = null;
@@ -243,14 +273,23 @@ Deno.serve(async (req) => {
     if (!user.id || !user.email_confirmed_at || !user.email ||
         (!allConfirmed && !allowed.includes(String(user.email).toLowerCase())))
       return json({ error: 'not_allowed' }, 403);
-    if (management) return await manageKey(req,base,admin,user.id);
+    if (management) {
+      const provider=new URL(req.url).searchParams.get('provider') || 'openrouter';
+      if(provider!=='openrouter' && provider!=='google')return json({error:'invalid_provider'},400);
+      return await manageKey(req,base,admin,user.id,provider);
+    }
     if (req.method === 'GET') {
       let sources: KeySource[] = [], catalog: OrModel[] = [];
       if (orEnabled()) try {
         sources = await sourceOptions(base,admin,user.id);
         if (sources.length) catalog = await freeCatalog();
       } catch { sources=[]; }
-      return json({available:true,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>!m.startsWith('glm-')||zaiEnabled),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:8});
+      let googleSources: KeySource[]=['server'];
+      let googleManaged=false;
+      if(googleEnabled())try {
+        googleSources=await sourceOptions(base,admin,user.id,'google');googleManaged=true;
+      } catch {googleSources=['server'];}
+      return json({available:true,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>!m.startsWith('glm-')||zaiEnabled),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:9});
     }
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
@@ -288,6 +327,16 @@ Deno.serve(async (req) => {
     if (isZai && !zaiEnabled) return json({ error: 'invalid_model' }, 400);
     if (model.startsWith('gemma-') && estimate > 14400)
       return json({ error: 'model_context_limit' }, 400);
+    const isGoogle=!isOr && !isZai;
+    let googleSource: KeySource | null = isGoogle?'server':null, googleKey=key;
+    if(isGoogle && payload.google_source!==undefined) {
+      if(payload.google_consent!==true)return json({error:'google_consent_required'},403);
+      const source=await availableSource(base,admin,user.id,'google');
+      if(!source || source!==payload.google_source)return json({error:'key_source_changed'},409);
+      googleSource=source;
+    }
+    // Preserve all existing Google and Z.ai quota checks, even for personal/community Google keys.
+    // Legacy clients without explicit Google consent always use only the original server key.
     if (!isOr) {
     const requestId = crypto.randomUUID();
     const reserve = await fetch(base + '/rest/v1/rpc/' + (isZai ? 'axion_zai_reserve' : 'axion_cloud_reserve'), {
@@ -303,6 +352,10 @@ Deno.serve(async (req) => {
       if (['user_quota', 'global_quota', 'model_quota', 'concurrency_limit'].includes(decision)) return json({ error: decision }, 429);
       return json({ error: 'quota_unavailable' }, 503);
     }
+    }
+    if(isGoogle && googleSource && googleSource!=='server') {
+      googleKey=await takeKey(base,admin,user.id,googleSource,'google');
+      if(!googleKey)return json({error:'key_source_changed'},409);
     }
     const cap = isOr ? Math.min(orModel!.max_tokens,orModel!.context-estimate) : isZai ? 131072 : 4096;
     const max = Math.min(cap, Math.max(64, Number(payload.max_new_tokens) || cap));
@@ -332,7 +385,7 @@ Deno.serve(async (req) => {
         });
       } else upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse', {
         method: 'POST',
-        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        headers: { 'x-goog-api-key': googleKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: 'You are ' + models[model as Model] + ', a cloud model in Axion. Answer in the user language. Be clear about limitations; do not claim access to local files, tools or live web search.' }] },
           contents, generationConfig: { maxOutputTokens: Math.floor(max), candidateCount: 1 }
@@ -341,9 +394,10 @@ Deno.serve(async (req) => {
       });
     } catch { clearTimeout(timer); return json({ error: 'upstream_unavailable' }, 502); }
     if (!upstream.ok || !upstream.body) {
-      if (isOr) {
+      if (isOr || isGoogle) {
         try {
-          const info=orFailure(upstream.status,await boundedError(upstream),upstream.headers,orSource);
+          const error=await boundedError(upstream);
+          const info=isOr?orFailure(upstream.status,error,upstream.headers,orSource):googleFailure(upstream.status,error,upstream.headers,googleSource);
           const status=[401,402,403,429,503].includes(upstream.status) ? upstream.status : 502;
           return json(info,status);
         } finally {clearTimeout(timer);}
@@ -355,16 +409,17 @@ Deno.serve(async (req) => {
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         let content = '', reason = '', remainder = '', finish = '', tokens = 0;
-        let streamFailure: ReturnType<typeof orFailure> | null = null;
+        let streamFailure: ReturnType<typeof orFailure> | ReturnType<typeof googleFailure> | null = null;
         const emit = (event: unknown) => controller.enqueue(enc.encode(JSON.stringify(event) + '\n'));
         function parse(block: string) {
           const data = block.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n');
           if (!data || data === '[DONE]') return;
           const e = JSON.parse(data);
           if (e.error) {
-            if (isOr) {
+            if (isOr || isGoogle) {
               const code=Number(e.error.code);
-              streamFailure=orFailure([401,402,403,429,503].includes(code)?code:502,e.error,upstream.headers,orSource);
+              const status=[401,402,403,429,503].includes(code)?code:502;
+              streamFailure=isOr?orFailure(status,e.error,upstream.headers,orSource):googleFailure(status,e.error,upstream.headers,googleSource);
             }
             throw Error('upstream');
           }
@@ -396,7 +451,7 @@ Deno.serve(async (req) => {
           if (Number.isFinite(e.usageMetadata?.candidatesTokenCount)) tokens = e.usageMetadata.candidatesTokenCount;
         }
         try {
-          emit({ type: 'start', model, ...(isOr ? {key_source:orSource} : {}) });
+          emit({ type: 'start', model, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -408,7 +463,7 @@ Deno.serve(async (req) => {
           }
           parse(remainder + dec.decode());
           if (!content || !finish) throw Error('empty_or_interrupted');
-          emit({ type: 'done', content, reason, tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model, ...(isOr ? {key_source:orSource} : {}) });
+          emit({ type: 'done', content, reason, tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
           controller.close();
         } catch { try { emit({ type: 'error', ...(streamFailure || {}) }); controller.close(); } catch { /* disconnected */ } }
         finally { clearTimeout(timer); await reader.cancel().catch(() => {}); }
