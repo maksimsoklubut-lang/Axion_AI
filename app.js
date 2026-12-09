@@ -15,7 +15,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=cloud-limits-41';
+import { Backend } from './src/service.js?v=cloud-glm-51';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -90,7 +90,7 @@ function advisory() {
     foot.textContent = conflict
       ? 'Сохранение приостановлено · проверьте синхронизацию'
       : chatTarget()?.provider === 'gemini'
-        ? 'Облачный текстовый режим · контекст передаётся Google'
+        ? 'Облачный текстовый режим · контекст передаётся выбранному провайдеру'
         : !live()
           ? 'Сервер недоступен · история доступна'
           : 'Проверяйте важную информацию';
@@ -205,12 +205,12 @@ function updateServer(moved = false) {
   const state = service?.state || 'connecting',
     target = service?.target;
   const cloud = chatTarget()?.provider === 'gemini';
-  const label = cloud ? 'Google AI · облако' : service?.label || 'Подключение';
+  const label = cloud ? 'Axion Cloud' : service?.label || 'Подключение';
   $('server').dataset.state = cloud ? 'online' : state;
   $('serverText').textContent = label;
   const d = $('diagnostics');
   d.replaceChildren(el('p', '', label));
-  if (cloud) d.append(el('p', '', 'Kaggle выключен. Облачные модели Google · только текст, без веб-поиска и файлов.'));
+  if (cloud) d.append(el('p', '', 'Kaggle выключен. Облачные модели Google и Z.ai (если подключён) · только текст, без веб-поиска и файлов.'));
   else if (!target && service?.cloudDiagnostic?.()) d.append(el('p', '', service.cloudDiagnostic()));
   if (target) {
     d.append(
@@ -821,7 +821,7 @@ async function send(options = {}) {
   if (target.provider === 'gemini') {
     if (attachments.length) { notify('Облачный режим не поддерживает вложения.'); return; }
     if (cloudConsentEpoch !== epoch) {
-      if (!window.confirm('Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены облачным моделям Google. Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?')) return;
+      if (!window.confirm('Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены выбранному облачному провайдеру (Google или Z.ai). Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?')) return;
       cloudConsentEpoch = epoch;
     }
   }
@@ -844,7 +844,7 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=cloud-glm-5'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
@@ -855,7 +855,7 @@ async function send(options = {}) {
       web_mode: $('search').value,
       max_new_tokens: Math.min(
         Math.max(64, Number($('budget').value) || 32000),
-        target.max_tokens || 131072,
+        cloudModel?.startsWith('glm-') ? 131072 : target.max_tokens || 131072,
       ),
       intelligence_profile: $('profile').value,
       self_verify: $('verify').checked,
@@ -863,7 +863,7 @@ async function send(options = {}) {
       loop_passes: 1,
       archive: false,
     };
-    m = { role: 'assistant', content: '', reason: '', incomplete: true, ...(target.provider === 'gemini' ? { meta: 'Google AI · облако' } : {}) };
+    m = { role: 'assistant', content: '', reason: '', incomplete: true, ...(target.provider === 'gemini' ? { meta: cloudModel?.startsWith('glm-') ? 'Z.ai · облако' : 'Google AI · облако' } : {}) };
     c.messages.push(m);
     await generate({ service, target, payload, message: m, signal, host: $('messages') });
   } catch (e) {

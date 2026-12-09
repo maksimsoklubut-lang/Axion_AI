@@ -95,7 +95,7 @@ export class Backend {
       }
       const info = await r.json();
       if (!info.available) { failure = 'Edge Function вернула неожиданный ответ проверки.'; throw Error(); }
-      const known = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it'];
+      const known = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it', 'glm-4.7-flash', 'glm-4.7-flash-thinking'];
       target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : [known[0]];
       if (valid() && !this.live()) {
         this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 180000 };
@@ -133,11 +133,12 @@ export class Backend {
       const result = await response.json().catch(() => ({}));
       throw Error(result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
-        result.error === 'model_context_limit' ? 'Контекст слишком длинный для Gemma. Выберите Gemini или сократите историю.' :
+        result.error === 'concurrency_limit' ? 'GLM сейчас занят. Дождитесь окончания другого запроса.' :
+        result.error === 'model_context_limit' ? 'Контекст слишком длинный для выбранной модели. Сократите историю.' :
         response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :
         result.error === 'context_limit' ? 'Контекст слишком длинный для облачного режима. Начните новый чат.' :
         result.error === 'quota_unavailable' ? 'Квота облачного сервера не настроена.' :
-        'Gemini недоступен (HTTP ' + response.status + ').');
+        'Облачная модель недоступна (HTTP ' + response.status + ').');
     }
     return response;
   }
