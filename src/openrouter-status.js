@@ -1,4 +1,4 @@
-export const keySourceName = source => ({personal:'Personal',community:'Community',server:'Server'}[source] || '');
+export const keySourceName = source => source==='personal'?'Personal':source==='community'?'Community':source==='server'?'Server':'';
 export function parseOpenRouterFailure(status,data={},model='',source='',now=Date.now()) {
   if(typeof model!=='string' || !model.startsWith('or:') || ![401,402,403,429,502,503].includes(status))return null;
   if(data.error && data.error!=='openrouter_error')return null;

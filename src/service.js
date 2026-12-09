@@ -141,7 +141,8 @@ export class Backend {
   }
   openrouterFailure(model, target=this.cloudLive()) {
     const context=this.account();
-    return (this.orFailures || []).find(f=>f.owner===context.owner && f.epoch===context.epoch && appliesToFailure(f,model,target?.openrouterSource)) || null;
+    const matching=(this.orFailures || []).filter(f=>f.owner===context.owner && f.epoch===context.epoch && appliesToFailure(f,model,target?.openrouterSource));
+    return matching.find(f=>activeBackoff(f,model,target?.openrouterSource)) || matching[0] || null;
   }
   openrouterBackoff(model,target=this.cloudLive()) {
     const f=this.openrouterFailure(model,target);

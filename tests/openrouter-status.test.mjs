@@ -25,4 +25,5 @@ test('unrelated errors and budget do not trigger credential rotation',()=>{
   assert.equal(appliesToFailure(f,b,'server',now),true);
   assert.equal(activeBackoff(f,a,'server',now),false);
   assert.equal(keySourceName('secret'), '');
+  assert.equal(keySourceName('__proto__'), '');
 });

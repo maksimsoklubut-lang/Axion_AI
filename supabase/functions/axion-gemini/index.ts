@@ -96,7 +96,11 @@ async function sourceOptions(base: string, admin: string, owner: string): Promis
   return sources;
 }
 async function availableSource(base: string, admin: string, owner: string): Promise<KeySource | null> {
-  return (await sourceOptions(base, admin, owner))[0] || null;
+  const own=await keyMeta(base,admin,owner);
+  if(own && ['personal','shared'].includes(own.mode))return 'personal';
+  const donor=donorId();
+  if(donor && donor!==owner && (await keyMeta(base,admin,donor))?.mode==='shared')return 'community';
+  return env('OPENROUTER_API_KEY')?'server':null;
 }
 // Only allow-listed metadata is returned, never upstream messages, keys or provider raw payloads.
 const limitSources = new Set([
