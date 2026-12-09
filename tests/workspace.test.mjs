@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canSelect, cloudIds, modelName, models } from '../src/workspace/registry.js';
+import { canSelect, cloudIds, modelName, models, cloudRequestModel, outputCap } from '../src/workspace/registry.js';
 import { Backend } from '../src/service.js';
 
 test('model catalog distinguishes known models from confirmed execution routes', () => {
-  assert.equal(new Set(models.map((model) => model.id)).size, 6);
+  assert.equal(new Set(models.map((model) => model.id)).size, 7);
   assert.equal(canSelect('auto', null), true);
   assert.equal(canSelect('local', null), false);
   assert.equal(canSelect('local', { provider: 'kaggle' }), true);
@@ -42,4 +42,15 @@ test('route expiry between session lookup and sending leaves the request unsent'
     Backend.prototype.cloudApi.call(adapter, '/api/chat', { method: 'POST' }, target),
     /маршрут изменился/,
   );
+});
+
+test('GLM single catalog entry, thinking compatibility and output ceiling', () => {
+  assert.deepEqual(cloudIds.filter(id => id.startsWith('glm-')), ['glm-4.7-flash']);
+  const target = { provider: 'gemini', models: ['glm-4.7-flash'], max_tokens: 4096 };
+  assert.equal(cloudRequestModel('glm-4.7-flash', target, 'medium'), 'glm-4.7-flash');
+  assert.equal(cloudRequestModel('glm-4.7-flash', {...target, legacyGlmThinking: true}, 'medium'), 'glm-4.7-flash-thinking');
+  assert.equal(cloudRequestModel('glm-4.7-flash', {...target, legacyGlmThinking: true}, 'off'), 'glm-4.7-flash');
+  assert.equal(modelName('glm-4.7-flash-thinking'), 'GLM-4.7-Flash');
+  assert.equal(outputCap('glm-4.7-flash', target), 131072);
+  assert.equal(outputCap('gemini-3.5-flash-lite', target), 4096);
 });

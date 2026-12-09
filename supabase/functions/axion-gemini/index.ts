@@ -5,9 +5,11 @@ const models = {
   'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite',
   'gemma-4-26b-a4b-it': 'Gemma 4 26B-A4B',
   'gemma-4-31b-it': 'Gemma 4 31B',
+  'glm-4.7-flash': 'GLM-4.7-Flash',
 } as const;
 type Model = keyof typeof models;
 function chooseModel(requested: unknown, estimate: number): Model | null {
+  if (requested === 'glm-4.7-flash-thinking') return 'glm-4.7-flash'; // old frontend
   if (requested === undefined) return 'gemini-3.5-flash-lite'; // old frontend
   if (requested === 'auto') {
     // Context-length heuristic, not a quality classifier or quota bypass.
@@ -50,6 +52,8 @@ Deno.serve(async (req) => {
   const anon = env('SUPABASE_ANON_KEY');
   const admin = env('SUPABASE_SERVICE_ROLE_KEY');
   const key = env('GEMINI_API_KEY');
+  const zaiKey = env('ZAI_API_KEY');
+  const zaiEnabled = !!zaiKey && env('AXION_ZAI_ENABLED') === 'true';
   // Closed by default. Explicit authenticated mode is for controlled testing or eligible deployments.
   const accessMode = env('AXION_GEMINI_ACCESS_MODE') || 'allowlist';
   const allowed = env('AXION_GEMINI_ALLOWED_EMAILS').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -70,7 +74,7 @@ Deno.serve(async (req) => {
     if (!user.id || !user.email_confirmed_at || !user.email ||
         (!allConfirmed && !allowed.includes(String(user.email).toLowerCase())))
       return json({ error: 'not_allowed' }, 403);
-    if (req.method === 'GET') return json({ available: true, model: 'gemini-3.5-flash-lite', models: Object.keys(models), router_version: 4 });
+    if (req.method === 'GET') return json({ available: true, model: 'gemini-3.5-flash-lite', models: Object.keys(models).filter(m => !m.startsWith('glm-') || zaiEnabled), router_version: 6 });
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
     const input = payload?.messages;
@@ -90,30 +94,42 @@ Deno.serve(async (req) => {
     const estimate = input.reduce((n, m) => n + new TextEncoder().encode(m.content).length + 64, 512);
     const model = chooseModel(payload.cloud_model, estimate);
     if (!model) return json({ error: 'invalid_model' }, 400);
+    const isZai = model.startsWith('glm-');
+    if (isZai && !zaiEnabled) return json({ error: 'invalid_model' }, 400);
     if (model.startsWith('gemma-') && estimate > 14400)
       return json({ error: 'model_context_limit' }, 400);
-    const reserve = await fetch(base + '/rest/v1/rpc/axion_cloud_reserve', {
+    const requestId = crypto.randomUUID();
+    const reserve = await fetch(base + '/rest/v1/rpc/' + (isZai ? 'axion_zai_reserve' : 'axion_cloud_reserve'), {
       method: 'POST',
       headers: { apikey: admin, Authorization: 'Bearer ' + admin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_user: user.id, p_model: model, p_input: estimate }),
+      body: JSON.stringify(isZai ? { p_user: user.id, p_request: requestId, p_input: estimate } : { p_user: user.id, p_model: model, p_input: estimate }),
       signal: AbortSignal.timeout(8000),
     });
     if (!reserve.ok) return json({ error: 'quota_unavailable' }, 503);
     const decision = await reserve.json();
     if (decision !== 'ok') {
       if (decision === 'context_limit') return json({ error: 'model_context_limit' }, 400);
-      if (['user_quota', 'global_quota', 'model_quota'].includes(decision)) return json({ error: decision }, 429);
+      if (['user_quota', 'global_quota', 'model_quota', 'concurrency_limit'].includes(decision)) return json({ error: decision }, 429);
       return json({ error: 'quota_unavailable' }, 503);
     }
-    const max = Math.min(4096, Math.max(64, Number(payload.max_new_tokens) || 4096));
+    const cap = isZai ? 131072 : 4096;
+    const max = Math.min(cap, Math.max(64, Number(payload.max_new_tokens) || cap));
     const contents = input.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const start = Date.now();
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), 95000);
+    const timer = setTimeout(() => abort.abort(), isZai ? 135000 : 95000);
     req.signal.addEventListener('abort', () => abort.abort(), { once: true });
     let upstream: Response;
     try {
-      upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse', {
+      if (isZai) {
+        upstream = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + zaiKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'glm-4.7-flash', stream: true, max_tokens: Math.floor(max),
+            thinking: { type: payload.cloud_model === 'glm-4.7-flash-thinking' || ['light', 'medium', 'high', 'xhigh'].includes(payload.reasoning_effort) ? 'enabled' : 'disabled' },
+            messages: [{ role: 'system', content: 'You are GLM-4.7-Flash in Axion. Answer in the user language. Do not claim access to local files, tools or live web search.' }, ...input.map(m => ({ role: m.role, content: m.content }))],
+          }), signal: abort.signal, redirect: 'error',
+        });
+      } else upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse', {
         method: 'POST',
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -125,18 +141,35 @@ Deno.serve(async (req) => {
     } catch { clearTimeout(timer); return json({ error: 'upstream_unavailable' }, 502); }
     if (!upstream.ok || !upstream.body) {
       clearTimeout(timer); await upstream.body?.cancel().catch(() => {});
-      return json({ error: 'gemini_error' }, upstream.status === 429 ? 429 : 502);
+     
+      return json({ error: isZai ? 'zai_error' : 'gemini_error' }, upstream.status === 429 ? 429 : 502);
     }
     const reader = upstream.body.getReader(), enc = new TextEncoder(), dec = new TextDecoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        let content = '', remainder = '', finish = '', tokens = 0;
+        let content = '', reason = '', remainder = '', finish = '', tokens = 0;
         const emit = (event: unknown) => controller.enqueue(enc.encode(JSON.stringify(event) + '\n'));
         function parse(block: string) {
           const data = block.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n');
           if (!data || data === '[DONE]') return;
           const e = JSON.parse(data);
           if (e.error) throw Error('upstream');
+          if (isZai) {
+            const c = e.choices?.[0], d = c?.delta;
+            if (typeof d?.reasoning_content === 'string' && d.reasoning_content) {
+              reason += d.reasoning_content;
+              if (reason.length > 8000000) throw Error('size');
+              emit({ type: 'delta', reason: d.reasoning_content });
+            }
+            if (typeof d?.content === 'string' && d.content) {
+              content += d.content;
+              if (content.length > 8000000) throw Error('size');
+              emit({ type: 'delta', content: d.content });
+            }
+            if (c?.finish_reason) finish = c.finish_reason;
+            if (Number.isFinite(e.usage?.completion_tokens)) tokens = e.usage.completion_tokens;
+            return;
+          }
           const c = e.candidates?.[0];
           for (const part of c?.content?.parts || []) {
             if (part.thought || typeof part.text !== 'string') continue;
@@ -160,12 +193,12 @@ Deno.serve(async (req) => {
           }
           parse(remainder + dec.decode());
           if (!content || !finish) throw Error('empty_or_interrupted');
-          emit({ type: 'done', content, reason: '', tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== 'STOP', artifacts: [], model });
+          emit({ type: 'done', content, reason, tokens, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai ? 'stop' : 'STOP'), artifacts: [], model });
           controller.close();
         } catch { try { emit({ type: 'error' }); controller.close(); } catch { /* disconnected */ } }
         finally { clearTimeout(timer); await reader.cancel().catch(() => {}); }
       },
-      cancel() { clearTimeout(timer); abort.abort(); return reader.cancel().catch(() => {}); }
+      async cancel() { clearTimeout(timer); abort.abort(); await reader.cancel().catch(() => {}); }
     });
     return new Response(stream, { headers: { ...cors, 'Content-Type': 'application/x-ndjson; charset=utf-8' } });
   } catch { return json({ error: 'cloud_unavailable' }, 503); }

@@ -1,4 +1,4 @@
-import { modelName } from './workspace/registry.js';
+import { modelName } from './workspace/registry.js?v=workspace-5-glm';
 import { el, preference } from './ui.js';
 import {
   author,

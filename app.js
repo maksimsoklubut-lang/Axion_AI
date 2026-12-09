@@ -1,5 +1,5 @@
 import { mountWorkspace } from './src/workspace/workspace.js';
-import { canSelect } from './src/workspace/registry.js';
+import { canSelect, cloudRequestModel, outputCap } from './src/workspace/registry.js?v=workspace-5-glm';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -18,7 +18,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=cloud-limits-41';
+import { Backend } from './src/service.js?v=workspace-5-glm';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -96,7 +96,7 @@ function advisory() {
     foot.textContent = conflict
       ? 'Сохранение приостановлено · проверьте синхронизацию'
       : chatTarget()?.provider === 'gemini'
-        ? 'Облачный текстовый режим · контекст передаётся Google'
+        ? 'Облачный текстовый режим · контекст передаётся выбранному провайдеру'
         : !live()
           ? 'Сервер недоступен · история доступна'
           : 'Проверяйте важную информацию';
@@ -138,22 +138,37 @@ function controls() {
   $('stop').hidden = !generating;
   $('stop').disabled = !!busy?.controller.signal.aborted;
   $('attach').disabled = blocked || !localReady();
-  $('prefThinking').disabled =
-    $('prefSearch').disabled =
-    $('profile').disabled =
-    $('verify').disabled =
-      routeTarget()?.provider === 'gemini';
   const cloud = routeTarget()?.provider === 'gemini';
-  for (const id of ['thinking', 'search', 'composerProfile']) $(id).parentElement.hidden = cloud;
+  const glm = cloud && (routeTarget()?.models?.length === 1 ? routeTarget().models[0] : selectedModel) === 'glm-4.7-flash' && !!chatTarget();
+  $('prefSearch').disabled = $('profile').disabled = $('verify').disabled = cloud;
+  $('prefThinking').disabled = blocked || (cloud && !glm);
+  const thinking = $('thinking');
+  if (glm && !['off', 'medium'].includes(thinking.value)) thinking.value = 'medium';
+  for (const id of ['thinking', 'prefThinking']) {
+    const input = $(id);
+    for (const option of input.options) {
+      option.hidden = option.disabled = !!glm && !['off', 'medium'].includes(option.value);
+      if (option.value === 'medium') option.textContent = glm ? 'Вкл.' : 'Balanced';
+    }
+    input.value = thinking.value;
+  }
+  thinking.parentElement.hidden = cloud && !glm;
+  thinking.parentElement.querySelector('span').textContent = glm
+    ? 'Thinking ' + (thinking.value === 'off' ? 'выкл.' : 'вкл.')
+    : (thinking.value === 'off' ? 'Мышление выкл.' : 'Мышление');
+  thinking.parentElement.title = glm ? 'GLM Thinking: ' + (thinking.value === 'off' ? 'выключено' : 'включено') : 'Глубина рассуждения · ' + (thinking.selectedOptions[0]?.textContent || '');
+  if (!thinking.dataset.glmListener) {
+    thinking.addEventListener('change', () => controls());
+    thinking.dataset.glmListener = '1';
+  }
+  for (const id of ['search', 'composerProfile']) $(id).parentElement.hidden = cloud;
   workspace?.status();
   $('prompt').readOnly = !!busy;
   $('login').disabled = blocked || !db;
   $('logout').disabled = blocked;
   $('import').disabled = blocked || conflict;
-  $('thinking').disabled =
-    $('search').disabled =
-    $('composerProfile').disabled =
-      blocked || chatTarget()?.provider === 'gemini';
+  $('thinking').disabled = blocked || (cloud && !glm);
+  $('search').disabled = $('composerProfile').disabled = blocked || cloud;
   $('menuAuth').disabled = blocked || !db;
 }
 function updateAccount() {
@@ -218,7 +233,7 @@ function updateServer(moved = false) {
   const state = service?.state || 'connecting',
     target = service?.target;
   const cloud = chatTarget()?.provider === 'gemini';
-  const label = cloud ? 'Google AI · облако' : service?.label || 'Подключение';
+  const label = cloud ? 'Axion Cloud' : service?.label || 'Подключение';
   $('server').dataset.state = cloud ? 'online' : state;
   $('serverText').textContent = label;
   const d = $('diagnostics');
@@ -228,7 +243,7 @@ function updateServer(moved = false) {
       el(
         'p',
         '',
-        'Kaggle выключен. Облачные модели Google · только текст, без веб-поиска и файлов.',
+        'Kaggle выключен. Облачные модели Google и Z.ai (если подключён) · только текст, без веб-поиска и файлов.',
       ),
     );
   else if (!target && service?.cloudDiagnostic?.())
@@ -856,7 +871,7 @@ async function send(options = {}) {
     if (cloudConsentEpoch !== epoch) {
       if (
         !window.confirm(
-          'Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены облачным моделям Google. Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?',
+          'Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены выбранному облачному провайдеру (Google или Z.ai). Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?',
         )
       )
         return;
@@ -869,6 +884,8 @@ async function send(options = {}) {
         ? target.models[0]
         : selectedModel
       : undefined;
+  const reasoningEffort = $('thinking').value;
+  const routedModel = cloudRequestModel(cloudModel, target, reasoningEffort);
   const job = begin('generation');
   if (!job) return;
   job.target = target;
@@ -890,18 +907,18 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=workspace-5-glm'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
       messages: requestMessages(c.messages, target),
-      ...(cloudModel ? { cloud_model: cloudModel } : {}),
+      ...(routedModel ? { cloud_model: routedModel } : {}),
       chat_id: c.id,
-      reasoning_effort: $('thinking').value,
+      reasoning_effort: reasoningEffort,
       web_mode: $('search').value,
       max_new_tokens: Math.min(
         Math.max(64, Number($('budget').value) || 32000),
-        target.max_tokens || 131072,
+        outputCap(cloudModel, target),
       ),
       intelligence_profile: $('profile').value,
       self_verify: $('verify').checked,
@@ -914,7 +931,7 @@ async function send(options = {}) {
       content: '',
       reason: '',
       incomplete: true,
-      ...(target.provider === 'gemini' ? { meta: 'Google AI · облако' } : {}),
+      ...(target.provider === 'gemini' ? { meta: cloudModel === 'glm-4.7-flash' ? 'Z.ai · облако' : 'Google AI · облако' } : {}),
     };
     c.messages.push(m);
     requested = true;

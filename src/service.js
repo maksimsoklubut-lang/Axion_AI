@@ -1,4 +1,4 @@
-import {cloudIds} from './workspace/registry.js';
+import {cloudIds} from './workspace/registry.js?v=workspace-5-glm';
 import { lease, sameTarget } from './data.js';
 const CLOUD_PATH = '/functions/v1/smart-worker';
 const labels = {
@@ -99,6 +99,7 @@ export class Backend {
       const known = cloudIds;
       target.modelSelection = Array.isArray(info.models);
       target.models = Array.isArray(info.models) ? known.filter(id => info.models.includes(id)) : known.filter(id => id === info.model);
+      target.legacyGlmThinking = Array.isArray(info.models) && info.models.includes('glm-4.7-flash-thinking') && !(info.router_version >= 6);
       if (target.modelSelection && !target.models.length) {failure='Облачный сервер не объявил поддерживаемые модели.';throw Error();}
       if (valid() && !this.live()) {
         this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 180000 };
@@ -138,11 +139,11 @@ export class Backend {
       const result = await response.json().catch(() => ({}));
       throw Error(result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
-        result.error === 'model_context_limit' ? 'Контекст слишком длинный для Gemma. Выберите Gemini или сократите историю.' :
+        result.error === 'model_context_limit' ? 'Контекст слишком длинный для выбранной модели. Сократите историю.' :
         response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :
         result.error === 'context_limit' ? 'Контекст слишком длинный для облачного режима. Начните новый чат.' :
         result.error === 'quota_unavailable' ? 'Квота облачного сервера не настроена.' :
-        'Gemini недоступен (HTTP ' + response.status + ').');
+        'Облачная модель недоступна (HTTP ' + response.status + ').');
     }
     return response;
   }
