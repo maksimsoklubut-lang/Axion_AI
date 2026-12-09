@@ -22,7 +22,7 @@ test('authenticated offline cloud route, local precedence, quota response, accou
     assert.equal(target.provider, 'gemini');
     await b.api('/api/chat', { method: 'POST', body: '{}' }, target);
     assert.equal(requests[1].opts.headers.Authorization, 'Bearer test-token');
-    assert.equal(requests[1].url, 'https://test.supabase.co/functions/v1/axion-gemini');
+    assert.equal(requests[1].url, 'https://test.supabase.co/functions/v1/smart-worker');
     status = 429;
     await assert.rejects(b.api('/api/chat', { method: 'POST', body: '{}' }, target), /Лимит/);
     b.target = { instance: 'local', endpoint: 'https://local.example', heartbeat: new Date().toISOString() };
