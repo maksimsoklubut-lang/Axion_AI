@@ -8,6 +8,7 @@ create table if not exists public.axion_google_keys (
   personal_attempts bigint not null default 0,
   community_attempts bigint not null default 0
 );
+alter table public.axion_google_keys add column if not exists advanced_allowed boolean not null default false;
 alter table public.axion_google_keys enable row level security;
 revoke all on table public.axion_google_keys from public, anon, authenticated;
 grant select,insert,update,delete on table public.axion_google_keys to service_role;
@@ -26,4 +27,19 @@ returns table(ciphertext text) language sql security invoker set search_path='' 
 $$;
 revoke all on function public.axion_take_google_key(uuid,uuid,boolean) from public,anon,authenticated;
 grant execute on function public.axion_take_google_key(uuid,uuid,boolean) to service_role;
+
+-- Separate atomic gate for advanced model requests; revocation blocks new allocations.
+create or replace function public.axion_take_google_advanced_key(p_owner uuid,p_requester uuid,p_shared boolean)
+returns table(ciphertext text) language sql security invoker set search_path='' as $
+  update public.axion_google_keys k set
+    personal_attempts=k.personal_attempts+case when p_shared then 0 else 1 end,
+    community_attempts=k.community_attempts+case when p_shared then 1 else 0 end
+  where k.owner=p_owner and k.advanced_allowed is true and (
+    (p_shared is true and p_requester<>p_owner and k.mode='shared') or
+    (p_shared is false and p_requester=p_owner and k.mode in ('personal','shared'))
+  )
+  returning k.ciphertext;
+$;
+revoke all on function public.axion_take_google_advanced_key(uuid,uuid,boolean) from public,anon,authenticated;
+grant execute on function public.axion_take_google_advanced_key(uuid,uuid,boolean) to service_role;
 commit;

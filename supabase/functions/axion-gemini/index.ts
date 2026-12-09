@@ -1,6 +1,10 @@
 // Axion cloud fallback. No keys or user messages are logged.
 const origin = 'https://maksimsoklubut-lang.github.io';
 const models = {
+  'gemini-3-flash-preview': 'Gemini 3 Flash Preview',
+  'gemini-3.6-flash': 'Gemini 3.6 Flash',
+  'gemini-3.8-flash': 'Gemini 3.8 Flash',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
   'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
   'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite',
   'gemma-4-26b-a4b-it': 'Gemma 4 26B-A4B',
@@ -8,6 +12,14 @@ const models = {
   'glm-4.7-flash': 'GLM-4.7-Flash',
 } as const;
 type Model = keyof typeof models;
+const advancedGoogleModels = new Set<string>(['gemini-3-flash-preview','gemini-3.6-flash','gemini-3.8-flash','gemini-4-hydrogen']);
+function advancedGoogleEnabled() {
+  return env('AXION_GOOGLE_ADVANCED_MODELS_ENABLED')==='true' && env('AXION_GOOGLE_TERMS_CONFIRMED')==='true';
+}
+function quotaModel(model: string) {
+  // Shared existing Flash-Lite budget, not additional quota or a change to the actual upstream model.
+  return advancedGoogleModels.has(model)?'gemini-3.5-flash-lite':model;
+}
 function chooseModel(requested: unknown, estimate: number): Model | null {
   if (requested === 'glm-4.7-flash-thinking') return 'glm-4.7-flash'; // old frontend
   if (requested === undefined) return 'gemini-3.5-flash-lite'; // old frontend
@@ -92,8 +104,17 @@ async function database(base: string, admin: string, path: string, method='GET',
   return raw ? JSON.parse(raw) : null;
 }
 async function keyMeta(base: string, admin: string, owner: string,provider: KeyProvider='openrouter') {
-  const rows = await database(base, admin, tableFor(provider)+'?owner=eq.'+encodeURIComponent(owner)+'&select='+metaFields);
+  const rows = await database(base, admin, tableFor(provider)+'?owner=eq.'+encodeURIComponent(owner)+'&select='+metaFields+(provider==='google'?',advanced_allowed':''));
   return rows[0] || null;
+}
+async function advancedAllowed(base:string,admin:string,owner:string,source:KeySource|null) {
+  if(!advancedGoogleEnabled() || !source)return false;
+  if(source==='server')return !!serverKey('google');
+  if(!googleEnabled())return false;
+  const id=source==='personal'?owner:donorId('google');
+  if(!id || (source==='community' && id===owner))return false;
+  const row=await keyMeta(base,admin,id,'google');
+  return row?.advanced_allowed===true && (source==='community'?row.mode==='shared':['personal','shared'].includes(row.mode));
 }
 async function sourceOptions(base: string, admin: string, owner: string,provider: KeyProvider='openrouter'): Promise<KeySource[]> {
   const sources: KeySource[] = [];
@@ -168,12 +189,12 @@ async function boundedError(response: Response) {
     return JSON.parse(raw+decoder.decode())?.error || null;
   } catch {return null;} finally {await reader.cancel().catch(()=>{});}
 }
-async function takeKey(base: string, admin: string, owner: string, source: KeySource,provider: KeyProvider='openrouter') {
+async function takeKey(base: string, admin: string, owner: string, source: KeySource,provider: KeyProvider='openrouter',advanced=false) {
   if (source === 'server') return serverKey(provider);
   if (!managedEnabled(provider)) return '';
   const donor = source === 'community' ? donorId(provider) : owner;
   if (!donor || (source === 'community' && donor === owner)) return '';
-  const rows = await database(base, admin, (provider==='google'?'rpc/axion_take_google_key':'rpc/axion_take_openrouter_key'), 'POST',
+  const rows = await database(base, admin, (provider==='google'?(advanced?'rpc/axion_take_google_advanced_key':'rpc/axion_take_google_key'):'rpc/axion_take_openrouter_key'), 'POST',
     {p_owner:donor,p_requester:owner,p_shared:source==='community'});
   const row = rows?.[0];
   return row ? await unseal(row.ciphertext, keyAAD(donor,provider)) : '';
@@ -196,6 +217,11 @@ async function manageKey(req: Request, base: string, admin: string, owner: strin
       const old = await keyMeta(base,admin,owner,provider);
       if (!old) return json({error:'no_key'},404);
       await database(base,admin,filter,'PATCH',{mode:payload.mode,updated_at:new Date().toISOString()},'return=minimal');
+    } else if (action === 'advanced' && google) {
+      if(typeof payload.enabled!=='boolean')return json({error:'invalid_action'},400);
+      if(payload.enabled && (!advancedGoogleEnabled() || payload.billing_ack!==true))return json({error:'consent_required'},400);
+      if(!await keyMeta(base,admin,owner,provider))return json({error:'no_key'},404);
+      await database(base,admin,filter,'PATCH',{advanced_allowed:payload.enabled,updated_at:new Date().toISOString()},'return=minimal');
     } else if (action === 'save') {
       if (!managedEnabled(provider)) return json({error:'provider_disabled'},503);
       if (google && payload.billing_ack!==true) return json({error:'consent_required'},400);
@@ -205,13 +231,14 @@ async function manageKey(req: Request, base: string, admin: string, owner: strin
       await check.body?.cancel().catch(()=>{});
       if (!check.ok) return json({error:'key_validation_failed'},check.status===401 || check.status===403 ? 400 : 502);
       await database(base,admin,table+'?on_conflict=owner','POST',
-        {owner,ciphertext:await seal(key,keyAAD(owner,provider)),mode:'personal',updated_at:new Date().toISOString()},
+        {owner,ciphertext:await seal(key,keyAAD(owner,provider)),mode:'personal',updated_at:new Date().toISOString(),...(google?{advanced_allowed:false}:{})},
         'resolution=merge-duplicates,return=minimal');
     } else return json({error:'invalid_action'},400);
   }
   const sources=managedEnabled(provider)?await sourceOptions(base,admin,owner,provider):[];
   return json({key:await keyMeta(base,admin,owner,provider), enabled:managedEnabled(provider),
     [provider+'_sources']:sources,[provider+'_source']:sources[0] || null,
+    ...(google?{advanced_enabled:advancedGoogleEnabled()}:{}),
     community_enabled:managedEnabled(provider) && donorId(provider)===owner, community_pilot:managedEnabled(provider) && !!donorId(provider)});
 }
 type OrModel = {id:string; name:string; max_tokens:number; context:number; reasoning:boolean};
@@ -290,7 +317,9 @@ Deno.serve(async (req) => {
       if(googleEnabled())try {
         googleSources=await sourceOptions(base,admin,user.id,'google');googleManaged=true;
       } catch {googleSources=['server'];}
-      return json({available:true,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>!m.startsWith('glm-')||zaiEnabled),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:9});
+      let advancedReady=false;
+      try {advancedReady=(!googleEnabled() || googleManaged) && await advancedAllowed(base,admin,user.id,googleSources[0]||null);} catch {}
+      return json({available:true,google_advanced:advancedReady,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>(!m.startsWith('glm-')||zaiEnabled) && (!advancedGoogleModels.has(m)||advancedReady)),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:10});
     }
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
@@ -336,6 +365,9 @@ Deno.serve(async (req) => {
       if(!source || source!==payload.google_source)return json({error:'key_source_changed'},409);
       googleSource=source;
     }
+    const isAdvanced=isGoogle && advancedGoogleModels.has(model);
+    if(isAdvanced && (payload.google_advanced_consent!==true || payload.google_source===undefined ||
+      !await advancedAllowed(base,admin,user.id,googleSource)))return json({error:'google_advanced_not_allowed'},403);
     // Preserve all existing Google and Z.ai quota checks, even for personal/community Google keys.
     // Legacy clients without explicit Google consent always use only the original server key.
     if (!isOr) {
@@ -343,7 +375,7 @@ Deno.serve(async (req) => {
     const reserve = await fetch(base + '/rest/v1/rpc/' + (isZai ? 'axion_zai_reserve' : 'axion_cloud_reserve'), {
       method: 'POST',
       headers: { apikey: admin, Authorization: 'Bearer ' + admin, 'Content-Type': 'application/json' },
-      body: JSON.stringify(isZai ? { p_user: user.id, p_request: requestId, p_input: estimate } : { p_user: user.id, p_model: model, p_input: estimate }),
+      body: JSON.stringify(isZai ? { p_user: user.id, p_request: requestId, p_input: estimate } : { p_user: user.id, p_model: quotaModel(model), p_input: estimate }),
       signal: AbortSignal.timeout(8000),
     });
     if (!reserve.ok) return json({ error: 'quota_unavailable' }, 503);
@@ -355,7 +387,7 @@ Deno.serve(async (req) => {
     }
     }
     if(isGoogle && googleSource && googleSource!=='server') {
-      googleKey=await takeKey(base,admin,user.id,googleSource,'google');
+      googleKey=await takeKey(base,admin,user.id,googleSource,'google',isAdvanced);
       if(!googleKey)return json({error:'key_source_changed'},409);
     }
     const cap = isOr ? Math.min(orModel!.max_tokens,orModel!.context-estimate) : isZai ? 131072 : 4096;

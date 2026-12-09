@@ -1,5 +1,5 @@
 import { $, el, icon } from '../ui.js';
-import { explorerModels, canSelect } from './registry.js?v=community-3';
+import { explorerModels, canSelect } from './registry.js?v=community-3-models';
 import {keySourceName,failureText,activeBackoff,keyProvider,routeKeySource} from '../openrouter-status.js?v=3';
 import { row, readScoped, saveScoped } from './components.js';
 export function showExplorer(api) {

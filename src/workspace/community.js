@@ -31,7 +31,7 @@ function mountProvider(host,api,provider) {
   }
   function paint(data) {
     panel.replaceChildren(el('h2','',name));
-    panel.append(el('p','',data.enabled?(google?'Личный режим доступен. Только текущие текстовые Gemini/Gemma. При активном биллинге возможны расходы; лимиты Axion и Google сохраняются.':'Личный режим доступен. Только бесплатные текстовые модели; провайдерские квоты сохраняются.'):'Интеграция пока не включена администратором.'));
+    panel.append(el('p','',data.enabled?(google?'Личный режим доступен. Текстовые Gemini/Gemma. Новые Gemini требуют отдельного разрешения. При активном биллинге возможны расходы; лимиты Axion и Google сохраняются.':'Личный режим доступен. Только бесплатные текстовые модели; провайдерские квоты сохраняются.'):'Интеграция пока не включена администратором.'));
     const source=keySourceName(data[provider+'_source']);
     if(Object.hasOwn(data,provider+'_sources')){
       panel.append(el('p','','Источник для следующего запроса: '+(source?source+' Key':'нет доступного ключа')+' · квота провайдера не проверена.'));
@@ -50,6 +50,15 @@ function mountProvider(host,api,provider) {
         if(google && value==='shared' && !window.confirm('Подтверждаю разрешённость общественного использования, активный платный режим при необходимости и ответственность за возможные расходы проекта Google.'))return;
         void run('mode',{mode:value,share_consent:value==='shared',billing_ack:google&&value==='shared'});
       }),action('Удалить ключ','archive',()=>{if(window.confirm('Удалить ключ из Axion? Для отзыва у провайдера удалите его также в '+name+'.'))void run('delete');}));
+      if(google && Object.hasOwn(current,'advanced_allowed')) {
+        const opt=action(current.advanced_allowed?'Отключить новые Gemini':'Разрешить новые Gemini','spark',()=>{
+          const enabled=!current.advanced_allowed;
+          if(enabled&&!window.confirm('Разрешить Gemini 3 Flash Preview, 3.6 Flash, 3.8 Flash и 4 Hydrogen для этого ключа? При общественном режиме другие пользователи также смогут расходовать бюджет проекта на эти модели.'))return;
+          void run('advanced',{enabled,billing_ack:enabled});
+        });
+        opt.disabled=!current.advanced_allowed && data.advanced_enabled!==true;
+        panel.append(el('p','','Новые модели: '+(current.advanced_allowed?'разрешены владельцем':'не разрешены')),opt);
+      }
       if(current.mode==='shared')panel.append(el('p','',data.community_enabled?'Общественный пилот активен для вашего ключа.':'Общественный режим сохранён; использование сообществом пока не разрешено.'));
     }
     const key=field(current?'Заменить API Key':'API Key','password');

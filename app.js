@@ -1,6 +1,6 @@
-import { mountWorkspace } from './src/workspace/workspace.js?v=community-3';
+import { mountWorkspace } from './src/workspace/workspace.js?v=community-3-models';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=3';
-import { canSelect, cloudRequestModel, outputCap, supportsThinking } from './src/workspace/registry.js?v=community-3';
+import { canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle } from './src/workspace/registry.js?v=community-3-models';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -19,7 +19,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=community-3';
+import { Backend } from './src/service.js?v=community-3-models';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -902,6 +902,8 @@ async function send(options = {}) {
   if(backoff){notify(failureText(backoff));advisory();return;}
   if (isOr && (!target.openrouterSource || !window.confirm('Текст и история передаются OpenRouter и выбранному провайдеру. Источник ключа: '+({personal:'личный',community:'общественный',server:'серверный'}[target.openrouterSource] || 'неизвестный')+'. Владелец ключа может видеть статистику; настройки аккаунта провайдера могут влиять на конфиденциальность. Продолжить?'))) return;
   if(isGoogle && googleSource && !window.confirm('Google AI Studio · источник ключа: '+keySourceName(googleSource)+'. История передаётся Google; тариф и правила обработки данных зависят от проекта владельца. Не отправляйте конфиденциальную информацию. Продолжить?'))return;
+  const advancedGoogle=isGoogle && isAdvancedGoogle(cloudModel);
+  if(advancedGoogle && (!googleSource || !window.confirm('Новая Gemini: доступ и стоимость зависят от проекта Google. Подтвердить использование выбранного ключа для этой модели?')))return;
   const reasoningEffort = $('thinking').value;
   const routedModel = cloudRequestModel(cloudModel, target, reasoningEffort);
   const job = begin('generation');
@@ -925,14 +927,14 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=community-3'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=community-3-models'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
       messages: requestMessages(c.messages, target),
       ...(routedModel ? { cloud_model: routedModel } : {}),
       ...(isOr ? {openrouter_consent:true,openrouter_source:target.openrouterSource} : {}),
-      ...(isGoogle && googleSource?{google_consent:true,google_source:googleSource}:{}),
+      ...(isGoogle && googleSource?{google_consent:true,google_source:googleSource,...(advancedGoogle?{google_advanced_consent:true}:{})}:{}),
       chat_id: c.id,
       reasoning_effort: reasoningEffort,
       web_mode: $('search').value,

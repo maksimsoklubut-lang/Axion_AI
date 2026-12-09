@@ -1,4 +1,4 @@
-import { modelName } from './workspace/registry.js?v=community-3';
+import { modelName } from './workspace/registry.js?v=community-3-models';
 import { keySourceName, failureText, keyProvider } from './openrouter-status.js?v=3';
 import { el, preference } from './ui.js';
 import {

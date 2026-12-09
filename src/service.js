@@ -1,4 +1,4 @@
-import {cloudIds} from './workspace/registry.js?v=community-3';
+import {cloudIds} from './workspace/registry.js?v=community-3-models';
 import { lease, sameTarget } from './data.js';
 import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName,routeKeySource} from './openrouter-status.js?v=3';
 const CLOUD_PATH = '/functions/v1/smart-worker';
@@ -197,7 +197,7 @@ export class Backend {
       const f=this.recordOpenrouterFailure?.(response.status,result,requestedModel,target);
       if(f)throw Error(failureText(f));
       if(result.error==='key_source_changed')void this.refreshCloud(true);
-      throw Error(result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
+      throw Error(result.error === 'google_advanced_not_allowed' ? 'Новые Gemini не разрешены для текущего ключа. Проверьте Community Keys и настройки сервера.' : result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
         result.error === 'model_context_limit' ? 'Контекст слишком длинный для выбранной модели. Сократите историю.' :
         response.status === 429 ? 'Лимит облачных запросов исчерпан. Попробуйте позже.' :
