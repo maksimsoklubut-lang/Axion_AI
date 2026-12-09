@@ -1,0 +1,58 @@
+{
+  "browser": "firefox",
+  "version": "153.0",
+  "checks": [
+    "guest mode and prompt starters",
+    "six viewport sizes, mobile drawer and keyboard navigation",
+    "appearance persistence and Google OAuth PKCE redirect/callback via local provider fixture",
+    "uploads, image previews, NDJSON, snapshots, thinking, two research rounds, tools, citations, Markdown, code, math and schema",
+    "code and artifact downloads, collapse and sandboxed HTML preview",
+    "rename, pin, archive, full-text search, edit/resend, regenerate and branches",
+    "cloud import/export, revision-checked writes and confirmed deletion",
+    "lease expiry, denied origin, endpoint rotation and offline account access",
+    "immediate stop, partial preservation, duplicate prevention and revision conflict",
+    "sign-out cleanup and isolation of a second cloud account",
+    "OAuth denial and callback URL cleanup",
+    "system reduced motion"
+  ],
+  "layouts": {
+    "360": {
+      "overflow": false,
+      "overlap": false,
+      "width": 328,
+      "height": 107
+    },
+    "390": {
+      "overflow": false,
+      "overlap": false,
+      "width": 358,
+      "height": 107
+    },
+    "768": {
+      "overflow": false,
+      "overlap": false,
+      "width": 720,
+      "height": 115
+    },
+    "1024": {
+      "overflow": false,
+      "overlap": false,
+      "width": 752,
+      "height": 107
+    },
+    "1366": {
+      "overflow": false,
+      "overlap": false,
+      "width": 860,
+      "height": 107
+    },
+    "1920": {
+      "overflow": false,
+      "overlap": false,
+      "width": 940,
+      "height": 107
+    }
+  },
+  "page_errors": [],
+  "console_errors": []
+}
