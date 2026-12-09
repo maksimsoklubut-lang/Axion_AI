@@ -91,8 +91,8 @@ export function thinkingModes(id,route) {
   if(id==='auto')return ['auto'];
   if(id?.startsWith('or:')) {
     const m=route.openrouterModels?.find(m=>m.id===id);
-    if(Array.isArray(m?.thinking_modes))return [...new Set(m.thinking_modes.filter(x=>Object.hasOwn(THINKING_LABELS,x)))];
-    return m?.reasoning?['off','medium']:['auto'];
+    if(Array.isArray(m?.thinking_modes))return [...new Set(['auto',...m.thinking_modes.filter(x=>Object.hasOwn(THINKING_LABELS,x))])];
+    return m?.reasoning?['auto','medium']:['auto'];
   }
   const levels=route.googleThinkingLevels?.[id];
   return Array.isArray(levels)?['auto',...levels.filter(x=>['minimal','low','medium','high','xhigh'].includes(x))]:['auto'];
