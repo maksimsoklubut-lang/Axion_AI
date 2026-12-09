@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' https://gzjvwnhbdzgyobcbcewz.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Axion — диагностика облака</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;background:#151519;color:#ededf3;padding:24px;max-width:760px;margin:auto}h1{font-size:25px}pre{background:#24242b;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px}button,a{color:#c6b7ff}button{background:#302940;border:1px solid #6c5a91;padding:12px 18px;border-radius:8px;font:inherit;cursor:pointer;margin:4px}p{color:#b4b1bf}</style>
+</head>
+<body>
+<h1>Диагностика Axion Cloud</h1>
+<p>Проверка сайта и авторизованного подключения к Supabase. Не отправляет сообщения модели, не читает историю чатов и не выводит ключи или токены.</p>
+<pre id="result" aria-live="polite">Загрузка диагностики…</pre>
+<button id="retry" type="button">Повторить</button><button id="copy" type="button">Копировать результат</button>
+<p><a href="./">Вернуться в Axion</a></p>
+<script src="config.js"></script>
+<script type="module" src="src/cloud-diagnostics.js?v=1"></script>
+</body></html>
