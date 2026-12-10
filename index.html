@@ -376,6 +376,7 @@
         <label class="auth-field" id="emailPasswordField">Пароль<input id="emailPassword" type="password" name="password" autocomplete="current-password" required maxlength="128" placeholder="Ваш пароль"/></label>
         <button type="submit" id="emailSubmit" class="primary">Войти</button>
         <button type="button" id="emailForgot">Забыли пароль?</button>
+        <button type="button" id="emailResend">Отправить подтверждение повторно</button>
       </form>
       <p id="emailStatus" class="auth-status" role="status" aria-live="polite"></p>
       <button type="button" id="emailLater" data-close>Пока не сейчас</button>
@@ -580,6 +581,6 @@
     </dialog>
     <noscript>Для работы чата включите JavaScript.</noscript>
     <script src="config.js"></script>
-    <script type="module" src="app.js?v=router-clean-1"></script>
+    <script type="module" src="app.js?v=email-auth-2"></script>
   </body>
 </html>

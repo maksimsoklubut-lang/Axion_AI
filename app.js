@@ -1,5 +1,5 @@
 import { createGuestReminder } from './src/guest-reminder.js?v=1';
-import { authModes,validPassword,authMessage,callbackURL } from './src/email-auth.js?v=1';
+import { authModes,validPassword,authMessage,callbackURL } from './src/email-auth.js?v=2';
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
 import { mountWorkspace } from './src/workspace/workspace.js?v=router-clean-1';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=5';
@@ -194,7 +194,7 @@ function controls() {
   $('prompt').readOnly = !!busy;
   $('login').disabled = blocked || !db;
   $('signupContinue').disabled = blocked || !db;
-  for(const id of ['emailSubmit','emailAddress','emailPassword','emailModeSignIn','emailModeSignUp','emailForgot','resetSubmit','resetPassword','resetConfirm','emailClose','emailLater','resetClose','emailLogin'])$(id).disabled=blocked||!db;
+  for(const id of ['emailSubmit','emailAddress','emailPassword','emailModeSignIn','emailModeSignUp','emailForgot','emailResend','resetSubmit','resetPassword','resetConfirm','emailClose','emailLater','resetClose','emailLogin'])$(id).disabled=blocked||!db;
   $('topLogin').disabled = blocked || !db;
   $('topLogin').hidden = !!owner();
   document.documentElement.dataset.guest=String(!owner());
@@ -1146,22 +1146,24 @@ $('signupContinue').onclick=()=> $('login').click();
 function setAuthMode(mode){
  if(!authModes.includes(mode))return;
  authMode=mode;
- const signUp=mode==='signup',forgot=mode==='forgot';
- $('signupTitle').textContent=forgot?'Восстановление пароля':signUp?'Создать аккаунт':'Войти в Axion';
+ const signUp=mode==='signup',forgot=mode==='forgot',resend=mode==='resend',emailOnly=forgot||resend;
+ $('signupTitle').textContent=resend?'Подтверждение email':forgot?'Восстановление пароля':signUp?'Создать аккаунт':'Войти в Axion';
  $('emailModeSignIn').setAttribute('aria-pressed',String(mode==='signin'));
  $('emailModeSignUp').setAttribute('aria-pressed',String(signUp));
- $('emailPasswordField').hidden=forgot;
- $('emailPassword').required=!forgot;
+ $('emailPasswordField').hidden=emailOnly;
+ $('emailPassword').required=!emailOnly;
  $('emailPassword').autocomplete=signUp?'new-password':'current-password';
  $('emailPassword').minLength=signUp?8:1;
  $('emailPassword').value='';
- $('emailSubmit').textContent=forgot?'Отправить ссылку':signUp?'Зарегистрироваться':'Войти';
+ $('emailSubmit').textContent=resend?'Отправить подтверждение':forgot?'Отправить ссылку':signUp?'Зарегистрироваться':'Войти';
  $('emailForgot').hidden=forgot;
+ $('emailResend').hidden=resend;
  $('emailStatus').textContent='';
 }
 $('emailModeSignIn').onclick=()=>setAuthMode('signin');
 $('emailModeSignUp').onclick=()=>setAuthMode('signup');
 $('emailForgot').onclick=()=>setAuthMode('forgot');
+$('emailResend').onclick=()=>setAuthMode('resend');
 $('signupDialog').addEventListener('close',()=>{
  $('emailPassword').value='';$('emailAddress').value='';$('emailStatus').textContent='';
  if(!owner()&&!oauthBusy&&!emailBusy)$('prompt').focus();
@@ -1180,15 +1182,19 @@ $('emailForm').onsubmit=async e=>{
  try{
    let result;
    if(mode==='forgot')result=await db.auth.resetPasswordForEmail(email,{redirectTo:callbackURL(location,'recovery')});
+   else if(mode==='resend')result=await db.auth.resend({type:'signup',email,options:{emailRedirectTo:callbackURL(location,'signup')}});
    else if(mode==='signup')result=await db.auth.signUp({email,password,options:{emailRedirectTo:callbackURL(location,'signup')}});
    else result=await db.auth.signInWithPassword({email,password});
    if(result.error)throw result.error;
-   if(mode==='forgot'){
+   if(mode==='resend'){
+     try{saveGuestDraft(sessionStorage,draft);}catch{}
+     $('emailStatus').textContent='Если подтверждение доступно, вы получите письмо. Проверьте папку «Спам», откройте ссылку и затем войдите.';
+   }else if(mode==='forgot'){
      $('emailStatus').textContent='Если аккаунт существует, вы получите письмо для восстановления пароля. Откройте ссылку в этом браузере.';
    }else if(result.data?.session?.user?.email_confirmed_at){
      try{clearGuestDraft(sessionStorage);}catch{}
      await loadAccount(result.data.session,draft);
-     notify('Вход выполнен.'+(draft?' Черновик восстановлен.':''));
+     if(!conflict)notify('Вход выполнен.'+(draft?' Черновик восстановлен.':''));
    }else if(mode==='signup'){
      if(result.data?.session){await db.auth.signOut({scope:'local'});throw Error('confirmation_required');}
      try{saveGuestDraft(sessionStorage,draft);}catch{}
