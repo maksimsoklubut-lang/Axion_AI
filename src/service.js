@@ -1,4 +1,5 @@
-import {cloudIds,excludedOpenRouterModel,GUEST_GEMMA_IDS,isGuestGemma} from './workspace/registry.js?v=guest-gemma-1';
+import {guestDiagnostic as explainGuestFailure} from './guest-reminder.js?v=1';
+import {cloudIds,excludedOpenRouterModel,GUEST_GEMMA_IDS,isGuestGemma} from './workspace/registry.js?v=guest-gemma-2';
 import { lease, sameTarget } from './data.js';
 import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName,routeKeySource} from './openrouter-status.js?v=4';
 const CLOUD_PATH = '/functions/v1/smart-worker';
@@ -133,32 +134,44 @@ export class Backend {
       }
     }
   }
+  guestDiagnostic(){
+    const c=this.account();return !c.owner&&this.guestStatus?.epoch===c.epoch?this.guestStatus.text:'';
+  }
   async refreshGuest(force=false){
     const c=this.account();
     if(c.owner)return;
+    if(this.guestPending?.epoch===c.epoch)return this.guestPending.promise;
+    const pending={epoch:c.epoch,promise:this.probeGuest(force,c)};
+    this.guestPending=pending;
+    try{await pending.promise;}finally{if(this.guestPending===pending)this.guestPending=null;}
+  }
+  async probeGuest(force,c){
     if(!force&&this.guestProbe?.epoch===c.epoch&&this.guestProbe.until>Date.now())return;
     if(!force&&this.guestLive()&&this.guestCloud.expires-Date.now()>60000)return;
     const seq=(this.guestSeq||0)+1;this.guestSeq=seq;
     const valid=()=>seq===this.guestSeq&&!this.account().owner&&this.account().epoch===c.epoch;
     this.guestProbe={epoch:c.epoch,until:Date.now()+30000};
+    let failure=explainGuestFailure(0);
     try{
       const base=new URL(this.config.supabaseUrl);
       if(base.protocol!=='https:'||!base.hostname.endsWith('.supabase.co')||base.username||base.password||base.port||base.pathname!=='/')throw Error();
       const url=base.origin+GUEST_PATH;
       const response=await fetch(url,{headers:{apikey:this.config.publishableKey},cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8000)});
-      const info=await response.json();
-      const models=GUEST_GEMMA_IDS.filter(id=>info.models?.includes(id));
-      if(!response.ok||info.guest!==true||info.available!==true||!models.length)throw Error();
+      const info=await response.json().catch(()=>({}));
+      const models=GUEST_GEMMA_IDS.filter(id=>Array.isArray(info.models)&&info.models.includes(id));
+      if(!response.ok){failure=explainGuestFailure(response.status,info.error);throw Error();}
+      if(info.guest!==true||info.available!==true||!models.length){failure='Гостевой сервер не объявил доступные Gemma. Проверьте версию guest-gemma.';throw Error();}
       if(valid()){
+        this.guestStatus={epoch:c.epoch,text:''};
         this.guestCloud={epoch:c.epoch,expires:Date.now()+120000,target:{guest:true,provider:'gemini',instance:'axion-guest-gemma',base:url,models,modelSelection:true,max_tokens:2048,vision:false,googleThinkingLevels:Object.fromEntries(models.map(id=>[id,['minimal','high']]))}};
         this.changed(false);
       }
-    }catch{if(valid()){this.guestCloud=null;this.changed(false);}}
+    }catch{if(valid()){this.guestCloud=null;this.guestStatus={epoch:c.epoch,text:failure};this.changed(false);}}
   }
   async guestApi(path,options,target){
     const c=this.account(),base=new URL(this.config.supabaseUrl);
-    const valid=()=>!this.account().owner&&this.account().epoch===c.epoch&&sameTarget(this.guestLive(),target);
-    if(c.owner||path!=='/api/chat'||options.method!=='POST'||!valid()||target.base!==base.origin+GUEST_PATH)throw Error('Гостевой режим недоступен.');
+    const valid=()=>!this.account().owner&&this.account().epoch===c.epoch;
+    if(c.owner||path!=='/api/chat'||options.method!=='POST'||!valid()||!sameTarget(this.guestLive(),target)||target.base!==base.origin+GUEST_PATH)throw Error('Гостевой режим недоступен.');
     const payload=JSON.parse(options.body||'{}');
     if(!isGuestGemma(payload.cloud_model)||!target.models.includes(payload.cloud_model)||payload.guest_consent!==true)throw Error('Для этой модели войдите в аккаунт.');
     options.signal?.throwIfAborted();
@@ -166,7 +179,7 @@ export class Backend {
     if(!valid()){await response.body?.cancel();throw Error('Режим доступа изменился.');}
     if(!response.ok){
       const e=await response.json().catch(()=>({}));
-      throw Error(response.status===429?'Общий гостевой лимит исчерпан. Попробуйте позже или войдите в аккаунт.':e.error==='context_limit'?'Слишком длинная история. Начните новый чат.':e.error==='guest_disabled'?'Гостевой режим временно отключён.':'Гостевая Gemma недоступна (HTTP '+response.status+').');
+      throw Error(response.status===429?'Общий гостевой лимит исчерпан. Попробуйте позже или войдите в аккаунт.':e.error==='context_limit'?'Слишком длинная история. Начните новый чат.':e.error==='quota_unavailable'?'Гостевая квота не настроена. Проверьте SQL-функцию axion_guest_gemma_reserve.':e.error==='guest_upstream'?'Google не принял запрос Gemma. Проверьте ключ, доступность модели и квоту.':explainGuestFailure(response.status,e.error));
     }
     return response;
   }

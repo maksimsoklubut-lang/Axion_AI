@@ -1,6 +1,6 @@
 import { $, el, icon, button, preference, setPreference, notify } from '../ui.js';
 import { closeMobileSide } from '../shell.js';
-import { sections, toolsList, modelName } from './registry.js?v=guest-gemma-1';
+import { sections, toolsList, modelName } from './registry.js?v=guest-gemma-2';
 import { action, heading, row, empty, readScoped } from './components.js';
 
 const loaders = {
@@ -46,7 +46,7 @@ export function mountWorkspace(api) {
     async explore() {
       const epoch = api.epoch();
       try {
-        const { showExplorer } = await import('./explorer.js?v=guest-gemma-1');
+        const { showExplorer } = await import('./explorer.js?v=guest-gemma-2');
         if (api.epoch() === epoch && !$('explorer').open) showExplorer(api);
       } catch {
         notify('Не удалось загрузить список моделей.');
@@ -75,7 +75,7 @@ export function mountWorkspace(api) {
       ? 'Здравствуйте, ' + api.name().split(/\s/)[0]
       : 'Добро пожаловать';
     if(simple())$('welcomeGreeting').textContent='Чем могу помочь?';
-    $('welcomeHint').textContent=simple()?(api.owner()?'Задайте вопрос или начните новый диалог.':'Gemma 4 доступна без аккаунта, если гостевой режим включён.'):'С чего начнём сегодня?';
+    $('welcomeHint').textContent=simple()?(api.owner()?'Задайте вопрос или начните новый диалог.':'Пользуйтесь Gemma 4 без регистрации.'):'С чего начнём сегодня?';
     $('today').textContent = new Intl.DateTimeFormat('ru', {
       day: 'numeric',
       month: 'long',
@@ -273,7 +273,7 @@ export function mountWorkspace(api) {
   };
   async function loadPreferences() {
     try {
-      const { initPreferences } = await import('./preferences.js?v=guest-gemma-1');
+      const { initPreferences } = await import('./preferences.js?v=guest-gemma-2');
       initPreferences(extended, () => {
         syncMode();if (section === 'home') home();
       });

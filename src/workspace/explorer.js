@@ -1,5 +1,5 @@
 import { $, el, icon } from '../ui.js';
-import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=guest-gemma-1';
+import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=guest-gemma-2';
 import {keySourceName,failureText,activeBackoff,keyProvider,routeKeySource} from '../openrouter-status.js?v=4';
 import { row, readScoped, saveScoped } from './components.js';
 export function showExplorer(api) {
@@ -46,7 +46,7 @@ export function showExplorer(api) {
       const b = row(m.name, simple?(failure?failureText(failure):m.id==='auto'?'Автоматический выбор модели':m.group):description, m.icon, () => {
         if (api.choose(m.id)) d.close();
       });
-      b.disabled = (!enabled&&!requiresLogin) || api.locked();
+      b.disabled = (api.owner()&&!enabled) || api.locked();
       b.setAttribute('aria-pressed', String(m.id === api.model()));
       const tag = el('span', 'model-state', m.id === api.model() ? 'Выбрана' : detail);
       b.append(tag);
