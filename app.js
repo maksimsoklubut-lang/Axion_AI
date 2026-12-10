@@ -1,8 +1,9 @@
+import { createGuestReminder } from './src/guest-reminder.js?v=1';
 import { authModes,validPassword,authMessage,callbackURL } from './src/email-auth.js?v=1';
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
-import { mountWorkspace } from './src/workspace/workspace.js?v=guest-gemma-1';
+import { mountWorkspace } from './src/workspace/workspace.js?v=guest-gemma-2';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=4';
-import { isGuestGemma,GUEST_GEMMA_IDS,canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=guest-gemma-1';
+import { isGuestGemma,GUEST_GEMMA_IDS,canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=guest-gemma-2';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -21,7 +22,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=guest-gemma-1';
+import { Backend } from './src/service.js?v=guest-gemma-2';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -55,6 +56,7 @@ let visibleMessages = 48,
   guestVersion = null;
 const previews = new Map();
 let emailBusy=false,authMode='signin';
+const guestReminder=createGuestReminder({getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)});
 const owner = () => session?.user.id || null;
 const current = () => chats.find((c) => c.id === active);
 const locked = () => !!busy || loading || oauthBusy || emailBusy;
@@ -65,7 +67,7 @@ const routeTarget = () => service?.chatTarget();
 const chatTarget = () => (canSelect(selectedModel, routeTarget()) ? routeTarget() : null);
 const ready = () => !!chatTarget() && (!!owner() || (chatTarget()?.guest===true&&isGuestGemma(selectedModel))) && !conflict;
 const localReady = () => ready() && chatTarget()?.provider !== 'gemini';
-let cloudConsentEpoch = -1;
+let cloudConsentEpoch = -1, guestConsentEpoch=-1;
 let thinkingScope='', thinkingChoice=new Map();
 function validJob(job) {
   return busy === job && epoch === job.epoch;
@@ -97,7 +99,11 @@ function advisory() {
     login.textContent = 'Войдите';
     login.onclick = () => showSignup();
     if(routeTarget()?.guest)foot.append('Gemma 4 без регистрации · история в браузере · ',login,' для остальных моделей');
-    else foot.append('Гостевая Gemma пока недоступна · ',login,' для остальных моделей');
+    else {
+      foot.append(service?.guestDiagnostic?.() || 'Подключение к гостевой Gemma…');
+      const retry=button('Проверить подключение',null,'text-link');retry.textContent='Повторить';retry.disabled=locked()||!service;retry.onclick=()=>void service?.refreshGuest(true);
+      foot.append(' · ',retry,' · ',login,' для остальных моделей');
+    }
   } else
     foot.textContent = conflict
       ? 'Сохранение приостановлено · проверьте синхронизацию'
@@ -144,7 +150,7 @@ function controls() {
     .forEach((n) => (n.inert = blocked));
   $('send').disabled = !composerCanSubmit({locked:blocked,owner:owner(),ready:ready(),text:$('prompt').value,attachments:files.length});
   $('send').title = !owner()
-    ? (routeTarget()?.guest&&isGuestGemma(selectedModel)?'Отправить в Gemma 4':'Гостевой чат недоступен — войти')
+    ? 'Отправить в Gemma 4'
     : conflict
       ? 'Сначала восстановите синхронизацию истории'
       : !chatTarget()
@@ -516,6 +522,7 @@ async function loadAccount(next, restoredDraft='') {
   session = next;
   selectedModel = next?'auto':GUEST_GEMMA_IDS[0];
   cloudConsentEpoch = -1;
+  guestConsentEpoch=-1;
   void service?.refreshCloud();
   initialized = true;
   loading = true;
@@ -883,17 +890,25 @@ async function upload(list) {
     finish(job);
   }
 }
-function showSignup(){
+function showSignup(reminder=false){
   if(owner()||locked())return;
   closeMobileSide();
-  if(!$('signupDialog').open){setAuthMode('signin');$('signupDialog').showModal();}
+  if(!$('signupDialog').open){
+    setAuthMode(reminder===true?'signup':'signin');
+    $('signupIntro').textContent=reminder===true?'Нравится Axion? Создайте аккаунт, чтобы открыть остальные модели и синхронизировать новые чаты. Можно продолжать пользоваться Gemma без регистрации.':'Gemma 4 доступна без регистрации, когда гостевой режим включён. Для остальных моделей войдите или создайте аккаунт.';
+    $('emailLater').textContent=reminder===true?'Продолжить без аккаунта':'Пока не сейчас';
+    $('signupDialog').showModal();
+  }
 }
 async function send(options = {}) {
   if(locked())return;
   if(!owner()&&!ready()){
-    if(!$('prompt').value.trim())return;
-    if(isGuestGemma(selectedModel)&&routeTarget()?.guest){notify('Гостевая модель недоступна. Начните новый чат или войдите.');return;}
-    showSignup();return;
+    if(!(options.text||$('prompt').value).trim())return;
+    if(!isGuestGemma(selectedModel)){showSignup();return;}
+    if(conflict){notify('Сначала восстановите локальную историю.');return;}
+    const check=begin('guest-check');if(!check)return;
+    try{await service?.refreshGuest(true);}finally{if(!validJob(check))return;finish(check);}
+    if(!ready()){notify(service?.guestDiagnostic?.()||'Гостевая Gemma пока недоступна. Повторите попытку.');return;}
   }
   if(!ready())return;
   const attachments = options.attachments || files.slice(),
@@ -926,7 +941,13 @@ async function send(options = {}) {
         : selectedModel
       : undefined;
   const guest=target.guest===true;
-  if(guest && (!isGuestGemma(cloudModel)||!window.confirm('Гостевой режим Gemma 4: только для совершеннолетних пользователей в разрешённых регионах и для допустимых Google профессиональных задач. Текст и история передаются Google. Не отправляйте конфиденциальные данные. Подтверждаете условия и отправку?')))return;
+  if(guest){
+    if(!isGuestGemma(cloudModel))return;
+    if(guestConsentEpoch!==epoch){
+      if(!window.confirm('Гостевой режим Gemma 4: только для совершеннолетних пользователей в разрешённых регионах и для допустимых Google профессиональных задач. Текст и история передаются Google. Не отправляйте конфиденциальные данные. Подтверждаете условия и отправку?'))return;
+      guestConsentEpoch=epoch;
+    }
+  }
   const isOr = cloudModel?.startsWith('or:');
   const isNv=cloudModel?.startsWith('nv:');
   const isGoogle=target.provider==='gemini' && keyProvider(cloudModel)==='google';
@@ -961,7 +982,7 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=guest-gemma-1'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=guest-gemma-2'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
@@ -1027,11 +1048,13 @@ async function send(options = {}) {
         liveBox.replaceWith(finalBox);
         if (openActivity) finalBox.querySelector('.panel-summary')?.click();
       }
+      const remind=guest&&!owner()&&requested&&outcome==='done'&&!signal.aborted&&m?.incomplete===false&&!!m.content?.trim()&&guestReminder.completed();
       finish(job);
       advisory();
       renderHistory();
       updateAccount();
       if (following) goBottom();
+      if(remind)showSignup(true);
     }
   }
 }
@@ -1316,7 +1339,8 @@ workspace = mountWorkspace({
   choose(id) {
     if(locked())return false;
     if(!owner()&&!isGuestGemma(id)){$('explorer').close();showSignup();return false;}
-    if(!canSelect(id,routeTarget()))return false;
+    if(owner()&&!canSelect(id,routeTarget()))return false;
+    if(!owner()&&!isGuestGemma(id))return false;
     selectedModel = id;
     advisory();
     controls();
