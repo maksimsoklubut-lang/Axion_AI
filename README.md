@@ -1,4 +1,7 @@
-# Axion Workspace v5.0
+# Axion AI · Agent Platform v6.0
+
+[Режимы, реальные инструменты, миграция, подключение GitHub App и результаты тестирования](docs/v6/README.md)
+
 
 [Возможности, архитектура и подключение модулей](docs/v5/WORKSPACE.md) · [Проверки, измерения и скриншоты](docs/v5/VERIFICATION.md)
 

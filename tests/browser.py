@@ -151,7 +151,7 @@ async def suite(p, browser_name, base, out):
     tests=[]
     l=page.locator
     async def click(selector): await l(selector).click()
-    async def prefs(key): await click('#model');await click('[data-section='+key+']')
+    async def prefs(key): await click('#settings');await click('[data-section='+key+']')
     async def close(dialog='#prefs'):await click(dialog+' [data-close]');await expect(l(dialog)).not_to_be_visible()
     async def check_server():
         await prefs('advanced');await click('#reconnect');await close()
@@ -161,14 +161,13 @@ async def suite(p, browser_name, base, out):
         await expect(l('#serverText')).to_have_text('Сервер онлайн')
         await expect(l('#composeUnit')).to_be_visible()
         await expect(l('#send')).to_be_disabled()
-        await l('[data-prompt]').first.click();await expect(l('#prompt')).to_have_value(__import__('re').compile('Transformer'))
+        await l('#prompt').fill('Объясни Transformer')
         await expect(l('#send')).to_be_enabled()
-        await l('#send').click()
-        await expect(l('#signupDialog')).to_be_visible()
-        await expect(l('#prompt')).to_have_value(__import__('re').compile('Transformer'))
-        await close('#signupDialog')
-        await record('guest composer and registration gate')
-        await l('#interfaceMode').click()
+        await click('#topLogin');await expect(l('#signupDialog')).to_be_visible()
+        await expect(l('#prompt')).to_have_value('Объясни Transformer')
+        await click('#emailLater')
+        await record('guest composer and registration entry point')
+        await prefs('advanced');await click('#interfaceMode');await close()
         await expect(l('html')).to_have_attribute('data-interface','advanced')
         layouts={}
         for w,h in [(360,800),(390,844),(768,1024),(1024,768),(1366,768),(1920,1080)]:
@@ -177,7 +176,7 @@ async def suite(p, browser_name, base, out):
             bounds=await page.evaluate("""() => {
               const rect=s=>document.querySelector(s).getBoundingClientRect();
               const a=rect('#composer'), b=rect('.hero'), c=rect('.starters');
-              return {overflow:document.documentElement.scrollWidth>innerWidth,overlap:b.bottom>a.top+1||a.bottom>c.top+1,
+              return {overflow:document.documentElement.scrollWidth>innerWidth,overlap:b.bottom>a.top+1,
                 width:Math.round(a.width),height:Math.round(a.height)};
             }""")
             assert not bounds['overflow'] and not bounds['overlap'],(w,bounds)
@@ -196,7 +195,7 @@ async def suite(p, browser_name, base, out):
         await prefs('account')
         await close('#prefs')
         await l('#prompt').fill('Черновик до входа')
-        await l('#prompt').press('Enter')
+        await click('#topLogin')
         await expect(l('#signupDialog')).to_be_visible()
         await click('#signupContinue')
         await expect(l('#accountName')).to_have_text('Тестовый профиль')

@@ -1,0 +1,200 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { initial, budget, execute, context } from '../src/agent/runtime.js';
+import { bytesOf, registry, verifyFiles } from '../src/agent/tools.js';
+import { modeFor } from '../src/agent/modes.js';
+import { encodeDecision, nativeBody } from '../supabase/functions/axion-gemini/agent-native.ts';
+function harness(goal = 'Prepare answer.md', n = 5) {
+  let saved = {
+    id: 'task',
+    rev: 0,
+    state: initial(goal, budget('custom', n), { research: false, repo: '' }, 'local'),
+  };
+  const store = {
+    async get() {
+      return structuredClone(saved);
+    },
+    async commit(row, state) {
+      assert.equal(row.rev, saved.rev);
+      saved = { ...row, rev: row.rev + 1, state: structuredClone(state) };
+      Object.assign(row, structuredClone(saved));
+    },
+  };
+  return {
+    store,
+    get row() {
+      return structuredClone(saved);
+    },
+    get state() {
+      return structuredClone(saved.state);
+    },
+  };
+}
+const plan = ['Read input', 'Create report', 'Verify'];
+const call = (step, tool, args, opts = {}) => ({
+  plan,
+  outputs: ['answer.md'],
+  step,
+  tool,
+  args,
+  ...opts,
+});
+function drive(h, replies, opts = {}) {
+  let i = 0;
+  const provider = {
+    maxOutput: 100,
+    prepare: (s) => JSON.stringify(context(s, '')),
+    async next(prompt, signal) {
+      signal.throwIfAborted();
+      const reply = replies[i++];
+      const text = typeof reply === 'function' ? reply(JSON.parse(prompt)) : reply;
+      return {
+        text: typeof text === 'string' ? text : JSON.stringify(text),
+        tokens: 12,
+        model: 'fixture',
+      };
+    },
+  };
+  return execute({
+    row: h.row,
+    store: h.store,
+    provider,
+    signal: new AbortController().signal,
+    ...opts,
+  });
+}
+test('real workspace tools, error-driven replanning, previous observations and verified outputs', async () => {
+  const h = harness();
+  const done = await drive(h, [
+    call(1, 'file.read', { path: 'missing.txt', offset: 0 }),
+    (ctx) => {
+      assert.match(ctx.lastError, /не найден/);
+      return call(1, 'project.list', {});
+    },
+    (ctx) => {
+      assert.equal(ctx.observations.at(-1).ok, true);
+      return call(2, 'file.write', { path: 'answer.md', text: 'Отчёт ✓' });
+    },
+    call(3, 'finish', { summary: 'Файл подготовлен.' }),
+  ]);
+  assert.equal(done.status, 'completed');
+  assert.equal(new TextDecoder().decode(bytesOf(h.state.files['answer.md'])), 'Отчёт ✓');
+  assert.equal(done.usage.requests, 4);
+  assert.deepEqual(
+    done.log.map((e) => e.ok),
+    [false, true, true],
+  );
+  await verifyFiles(done);
+});
+test('checkpoint survives reload; replacement requires approval, spent calls are retained', async () => {
+  const h = harness();
+  const spec = { plan: ['Create report', 'Verify'] };
+  const paused = await drive(h, [
+    call(1, 'file.write', { path: 'answer.md', text: 'draft' }, spec),
+    call(1, 'file.replace', { path: 'answer.md', find: 'draft', replacement: 'final' }, spec),
+  ]);
+  assert.equal(paused.status, 'waiting_for_approval');
+  assert.equal(h.state.files['answer.md'].data, 'draft');
+  await drive(h, []);
+  assert.equal(h.state.usage.requests, 2);
+  const done = await drive(h, [call(2, 'finish', { summary: 'Ready' }, spec)], { approved: true });
+  assert.equal(done.status, 'completed');
+  assert.equal(done.files['answer.md'].data, 'final');
+  assert.equal(done.usage.requests, 3);
+});
+test('premature text, missing artifacts, invalid arguments and exhausted budgets never complete', async () => {
+  const h = harness('Prepare answer.md', 2);
+  const s = await drive(h, [
+    call(3, 'finish', { summary: 'Done!' }),
+    call(1, 'file.write', { path: '../answer.md', text: 'unsafe' }),
+  ]);
+  assert.equal(s.status, 'failed');
+  assert.equal(s.usage.requests, 2);
+  assert.deepEqual(s.files, {});
+  const malformed = harness();
+  const out = await drive(malformed, ['invalid', 'invalid', 'invalid']);
+  assert.equal(out.status, 'failed');
+  assert.equal(out.usage.requests, 3);
+});
+test('stop aborts pending request, with durable cancellation and no file writes', async () => {
+  const h = harness();
+  const abort = new AbortController();
+  const provider = {
+    maxOutput: 100,
+    prepare: () => 'request',
+    async next() {
+      abort.abort('cancel');
+      throw Error('stop');
+    },
+  };
+  const s = await drive(h, [], { provider, signal: abort.signal });
+  assert.equal(s.status, 'cancelled');
+  assert.equal(s.usage.requests, 1);
+  assert.deepEqual(s.files, {});
+});
+test('research disabled by default; arbitrary external destination cannot become a tool', async () => {
+  const h = harness();
+  const result = await drive(h, [
+    call(1, 'web.search', { query: 'x' }),
+    call(1, 'http.fetch', { url: 'https://example.test' }),
+    call(1, 'github.read', { path: 'README.md' }),
+  ]);
+  assert.equal(result.status, 'failed');
+  assert.deepEqual(result.sources, []);
+});
+test('detects loops; corrupt files fail independent verification', async () => {
+  const h = harness();
+  const c = call(1, 'project.list', {});
+  assert.equal((await drive(h, [c, c, c])).status, 'failed');
+  const s = h.state;
+  await registry.get('file.write').handler(s, { path: 'answer.md', text: 'ok' });
+  s.files['answer.md'].data = 'no';
+  await assert.rejects(verifyFiles(s), /проверку/);
+});
+test('JSON, CSV and actual ZIP bytes are handled deterministically', async () => {
+  const s = harness().state;
+  await registry.get('file.write').handler(s, { path: 'table.csv', text: 'a,b\n1,"2,3"' });
+  const summary = registry.get('data.inspect').handler(s, { path: 'table.csv' });
+  assert.equal(summary.records, 2);
+  await assert.rejects(
+    registry.get('file.write').handler(s, { path: 'bad.json', text: 'not json' }),
+  );
+  await registry.get('archive.zip').handler(s, { path: 'data.zip', files: ['table.csv'] });
+  const bytes = bytesOf(s.files['data.zip']);
+  assert.equal(new DataView(bytes.buffer).getUint32(0, true), 0x04034b50);
+});
+test('mode selection, no agents for guests and strict native proposal envelope', () => {
+  assert.equal(modeFor('auto', 'создай файл notes.md', 'A', true), 'agent');
+  assert.equal(modeFor('agent', 'notes.md', null, true), 'chat');
+  assert.equal(modeFor('think', 'x', 'A', false), 'chat');
+  assert.equal(nativeBody(false).toolConfig.functionCallingConfig.mode, 'ANY');
+  assert.deepEqual(
+    JSON.parse(encodeDecision('axion_step', { ...call(1, 'project.list', {}), args_json: '{}' }))
+      .args,
+    {},
+  );
+  assert.throws(() => encodeDecision('other', {}));
+  assert.throws(() => budget('custom', 31));
+});
+
+test('GitHub publication accepts verified documents only and reconciles an existing PR', async () => {
+  const { artifacts, publish } = await import('../supabase/functions/agent-github/publish.ts');
+  const h = harness();
+  const state = h.state;
+  state.outputs = ['answer.md'];
+  state.status = 'completed';
+  state.permissions.repo = 'sample/docs';
+  await registry.get('file.write').handler(state, { path: 'answer.md', text: 'Approved' });
+  const id = '12345678-1234-4234-8234-123456789012',
+    f = await artifacts({ id, state }, 'sample/docs');
+  assert.equal(f[0].path, 'axion-results/' + id + '/answer.md');
+  const calls = [];
+  const api = async (method, path) => {
+    calls.push(method);
+    return path.includes('/pulls?') ? [{ number: 8, body: 'marker' }] : { default_branch: 'main' };
+  };
+  assert.equal(await publish(api, 'sample/docs', id, f, 'marker'), 8);
+  assert.deepEqual(calls, ['GET', 'GET']);
+  state.outputs = ['program.js'];
+  await assert.rejects(artifacts({ id, state }, 'sample/docs'), /documents_only/);
+});
