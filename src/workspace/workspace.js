@@ -1,6 +1,6 @@
 import { $, el, icon, button, preference, setPreference, notify } from '../ui.js';
 import { closeMobileSide } from '../shell.js';
-import { sections, toolsList, modelName } from './registry.js?v=guest-gemma-2';
+import { sections, toolsList, modelName } from './registry.js?v=router-clean-1';
 import { action, heading, row, empty, readScoped } from './components.js';
 
 const loaders = {
@@ -46,7 +46,7 @@ export function mountWorkspace(api) {
     async explore() {
       const epoch = api.epoch();
       try {
-        const { showExplorer } = await import('./explorer.js?v=guest-gemma-2');
+        const { showExplorer } = await import('./explorer.js?v=router-clean-1');
         if (api.epoch() === epoch && !$('explorer').open) showExplorer(api);
       } catch {
         notify('Не удалось загрузить список моделей.');
@@ -273,7 +273,7 @@ export function mountWorkspace(api) {
   };
   async function loadPreferences() {
     try {
-      const { initPreferences } = await import('./preferences.js?v=guest-gemma-2');
+      const { initPreferences } = await import('./preferences.js?v=router-clean-1');
       initPreferences(extended, () => {
         syncMode();if (section === 'home') home();
       });
