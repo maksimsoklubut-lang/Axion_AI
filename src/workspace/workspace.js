@@ -22,14 +22,14 @@ export function mountWorkspace(api) {
     lastEpoch = -1,
     projectId = null;
   const simple=()=>document.documentElement.dataset.interface!=='advanced';
-  const basic=new Set(['home','chats','community']);
+  const basic=new Set(['projects']);
   function syncMode(){
     const advanced=!simple();
     document.documentElement.dataset.interface=advanced?'advanced':'simple';
     $('interfaceMode').setAttribute('aria-pressed',String(advanced));
     const modeSetting=$('ws-interface');if(modeSetting)modeSetting.value=advanced?'advanced':'simple';
     $('interfaceMode').querySelector('span').textContent=advanced?'Простой режим':'Расширенный режим';
-    for(const b of nav.querySelectorAll('[data-route]'))b.hidden=!advanced&&!basic.has(b.dataset.route)&&b.dataset.route!==section;
+    for(const b of nav.querySelectorAll('[data-route]'))b.hidden=!basic.has(b.dataset.route)&&!(advanced&&['files','library','research','analytics'].includes(b.dataset.route));
   }
   $('interfaceMode').onclick=()=>{
     if(api.locked())return;
@@ -37,6 +37,7 @@ export function mountWorkspace(api) {
     setPreference('interface',value);document.documentElement.dataset.interface=value;
     syncMode();draw();
   };
+  $('manageKeys').onclick=()=>{$('prefs').close();go('community');};
   const resolve = () => sections.find(([key]) => location.hash === '#/' + key)?.[0];
   const setHash = (key) =>
     history.replaceState(null, '', location.pathname + location.search + '#/' + key);
@@ -74,7 +75,7 @@ export function mountWorkspace(api) {
     $('welcomeGreeting').textContent = api.name()
       ? 'Здравствуйте, ' + api.name().split(/\s/)[0]
       : 'Добро пожаловать';
-    if(simple())$('welcomeGreeting').textContent='Чем могу помочь?';
+    $('welcomeGreeting').textContent=api.name()?'С чего начнём, '+api.name().split(/\s/)[0]+'?':'Чем могу помочь?';
     $('welcomeHint').textContent=simple()?(api.owner()?'Задайте вопрос или начните новый диалог.':'Пользуйтесь Gemma 4 без регистрации.'):'С чего начнём сегодня?';
     $('today').textContent = new Intl.DateTimeFormat('ru', {
       day: 'numeric',
@@ -198,6 +199,7 @@ export function mountWorkspace(api) {
     list.replaceChildren();
     const local = api.route() && api.route().provider !== 'gemini' && !!api.owner();
     for (const [id, title, glyph, kind] of toolsList) {
+      if(kind!=='local'||!local)continue;
       const available = kind === 'local' && local,
         link = loaders[kind];
       const b = row(

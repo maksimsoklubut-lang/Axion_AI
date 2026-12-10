@@ -303,7 +303,7 @@ export function messageNode(m, context) {
       el(
         'div',
         'meta',
-        [m.meta, m.incomplete ? 'Ответ не завершён' : ''].filter(Boolean).join(' · '),
+        [m.meta?.startsWith('Axion Agent · ')?'Axion Agent':m.meta, m.incomplete ? 'Ответ не завершён' : ''].filter(Boolean).join(' · '),
       ),
     );
   const actions = el('div', 'message-actions');

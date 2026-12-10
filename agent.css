@@ -1,0 +1,243 @@
+/* Chat-first shell. Account and generation diagnostics live in Settings. */
+:root {
+  --agent-width: 740px;
+}
+#layout .hero {
+  border: 0;
+  background: none;
+  color: var(--ink);
+  min-height: 0;
+  justify-content: center;
+  text-align: center;
+  padding: 0 0 22px;
+  margin: 0;
+}
+#layout .hero:after,
+#layout .atlas-art,
+#layout #today,
+#layout .starters,
+#layout .recent-grid,
+#layout #routeStatus,
+#layout #server,
+#layout #model,
+#layout #exploreModels,
+#layout .workspace-caption,
+#layout .side-scroll > .nav-caption,
+#layout #welcomeHint {
+  display: none !important;
+}
+#layout #welcome {
+  width: 100%;
+  max-width: var(--agent-width);
+  margin: auto;
+  padding: clamp(20px, 5vh, 60px) 20px;
+}
+#layout #welcome .hero-copy {
+  padding: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.welcome-mark {
+  display: block;
+  margin: 0 auto 15px;
+}
+#layout #welcome .hero h1 {
+  font-size: clamp(28px, 4vw, 43px);
+  letter-spacing: -0.043em;
+  font-weight: 600;
+  line-height: 1.15;
+}
+#layout #welcomeComposer {
+  max-width: none;
+}
+#layout .composebar {
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+#layout #composer {
+  border-radius: 16px;
+  padding: 12px 14px;
+  box-shadow: 0 3px 14px #0000000c;
+}
+#layout #send,
+#layout #stop {
+  margin-left: auto;
+}
+#layout #toolsButton,
+#layout .composebar .mode-control,
+#layout .profile-mode,
+#layout .composebar .vline {
+  display: none !important;
+}
+:root[data-work-mode='think'] #layout .composebar .mode-control:has(#thinking) {
+  display: inline-flex !important;
+}
+.work-mode {
+  display: inline-flex;
+  margin: 0 !important;
+  border-radius: 7px;
+  align-items: center;
+  color: var(--ink);
+}
+.work-mode select {
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 5px;
+  min-height: 34px;
+}
+.work-mode select:disabled {
+  opacity: 0.7;
+}
+#composerModel {
+  max-width: min(40vw, 235px);
+  min-width: 0;
+}
+#composerModelName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#agentAttached {
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+#agentAttached:empty {
+  display: none;
+}
+#agentPanel {
+  max-width: var(--agent-width);
+  box-sizing: border-box;
+  margin: 6px auto 16px;
+  padding: 15px 19px;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+#agentPanel[hidden] {
+  display: none;
+}
+.agent-head,
+.agent-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.agent-head {
+  justify-content: space-between;
+}
+.agent-status,
+.agent-log,
+.agent-form output {
+  font-size: 13px;
+  color: var(--muted);
+}
+.agent-plan {
+  padding-inline-start: 24px;
+  line-height: 1.65;
+}
+.agent-plan li[aria-current='step'] {
+  font-weight: 650;
+}
+.agent-plan small {
+  color: var(--muted);
+}
+.agent-log {
+  margin-top: 12px;
+}
+.agent-log details,
+.agent-log a {
+  display: block;
+  margin: 7px 0;
+}
+.agent-args {
+  overflow: auto;
+  max-height: 160px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+#agentBudget,
+#agentManage {
+  width: min(450px, calc(100vw - 24px));
+  max-height: 85dvh;
+  overflow: auto;
+}
+.agent-form,
+.agent-form details[open],
+#agentManage {
+  line-height: 1.5;
+}
+.agent-form {
+  display: grid;
+  gap: 12px;
+}
+.agent-form h2,
+.agent-form p {
+  margin: 0;
+}
+.agent-form label {
+  display: block;
+}
+.agent-form :is(select, input:not([type='checkbox'])) {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+.agent-form details label {
+  margin: 12px 0;
+}
+.agent-form input[type='checkbox'] {
+  width: auto;
+}
+.agent-primary {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  padding: 8px 14px;
+  border-radius: 7px;
+}
+#agentManage:not([open]) {
+  display: none;
+}
+#agentManage header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#layout ~ #prefs #categories [data-section='advanced'] {
+  display: block;
+}
+#layout #sidebar .brand {
+  margin-bottom: 20px;
+}
+#workspaceNav:empty {
+  display: none;
+}
+#layout .side-footer {
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 600px) {
+  #layout #welcome {
+    padding: 24px 12px;
+  }
+  #layout #composer {
+    padding: 10px;
+  }
+  #agentPanel {
+    width: calc(100% - 24px);
+  }
+  .work-mode select,
+  #composerModel,
+  #layout #attach {
+    min-height: 40px;
+  }
+}

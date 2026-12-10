@@ -65,14 +65,6 @@ export function initPreferences(api, refresh) {
       'Вложения, поиск и анализ документов доступны при подключении к Kaggle. Облачные модели принимают текст.',
     ),
   );
-  const home = create('personal', 'Главная');
-  for (const [k, l] of [
-    ['homeStatus', 'Серверы'],
-    ['homeTools', 'Быстрый старт'],
-    ['homeRecent', 'Недавние чаты'],
-    ['homeProjects', 'Недавние проекты'],
-  ])
-    pref(home, k, l, 'checkbox');
   const privacy = create('privacy', 'Конфиденциальность');
   privacy.append(
     el(

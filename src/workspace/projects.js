@@ -43,6 +43,7 @@ export function projectsView(host, api) {
       draw();
     };
     host.append(form);
+    if(api.owner())host.append(action('Проекты агента','branch',api.manageAgentProjects));
     if (!active) {
       host.append(
         empty('Проектов пока нет', 'Введите название, чтобы собрать первую рабочую область.'),
