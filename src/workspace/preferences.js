@@ -1,7 +1,7 @@
 import { adminEntry } from './admin.js';
 import { $, el, preference, setPreference, notify } from '../ui.js';
 import { action, field } from './components.js';
-import { interfaceDefaults } from './registry.js?v=guest-gemma-1';
+import { interfaceDefaults } from './registry.js?v=router-clean-1';
 import { settings } from '../shell.js';
 
 export function initPreferences(api, refresh) {

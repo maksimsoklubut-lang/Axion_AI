@@ -1,5 +1,5 @@
-import { modelName } from './workspace/registry.js?v=guest-gemma-1';
-import { keySourceName, failureText, keyProvider } from './openrouter-status.js?v=4';
+import { modelName } from './workspace/registry.js?v=router-clean-1';
+import { keySourceName, failureText, keyProvider } from './openrouter-status.js?v=5';
 import { el, preference } from './ui.js';
 import {
   author,
@@ -115,7 +115,7 @@ export async function generate({ service, target, payload, message, signal, host
       actualKeySource=e.key_source;
     }
     if (e.type === 'error') {
-      const f=['openrouter_error','google_error','nvidia_error'].includes(e.error)?service.recordOpenrouterFailure?.(e.upstream_status,e,payload.cloud_model,target):null;
+      const f=['openrouter_error','google_error'].includes(e.error)?service.recordOpenrouterFailure?.(e.upstream_status,e,payload.cloud_model,target):null;
       throw Error(f?failureText(f):'Сервер сообщил об ошибке генерации.');
     }
     if (e.type === 'start') {

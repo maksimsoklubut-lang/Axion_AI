@@ -1,6 +1,6 @@
 import { $, el, icon } from '../ui.js';
-import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=guest-gemma-2';
-import {keySourceName,failureText,activeBackoff,keyProvider,routeKeySource} from '../openrouter-status.js?v=4';
+import { explorerModels, canSelect, thinkingModes, THINKING_LABELS } from './registry.js?v=router-clean-1';
+import {keySourceName,failureText,activeBackoff,keyProvider,routeKeySource} from '../openrouter-status.js?v=5';
 import { row, readScoped, saveScoped } from './components.js';
 export function showExplorer(api) {
   const d = $('explorer'),
@@ -29,7 +29,6 @@ export function showExplorer(api) {
         group = m.group;
         list.append(el('h3', 'ws-kicker', group));
         if(!simple&&(group==='Google · Gemini'||group==='Google · Gemma'))list.append(el('p','','Источник Google: '+(keySourceName(route?.googleSource)||'не подтверждён')+' · доступны по настройкам: '+(route?.googleSources||[]).map(keySourceName).filter(Boolean).join(', ')+' · квота проверяется при запросе.'));
-        if(!simple&&group==='NVIDIA NIM · Test')list.append(el('p','','Серверный ключ · только разрешённые разработчики и тестеры · доступность модели проверяется при запросе.'));
         if(!simple&&group==='OpenRouter · Free')list.append(el('p','', 'Источник: '+(keySourceName(route?.openrouterSource)||'не подтверждён')+' · доступные по настройкам: '+(route?.openrouterSources||[]).map(keySourceName).filter(Boolean).join(', ')+' · квота проверяется при запросе.'));
       }
       const requiresLogin=!api.owner()&&!['gemma-4-26b-a4b-it','gemma-4-31b-it'].includes(m.id);

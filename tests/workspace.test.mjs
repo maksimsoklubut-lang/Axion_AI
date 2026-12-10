@@ -107,14 +107,9 @@ test('redundant OpenRouter Gemma 4 models are hidden and unselectable; Google ro
   }
 });
 
-test('NVIDIA models are server-advertised and honor thinking and output caps',()=>{
+test('removed NVIDIA direct routes cannot be selected even with stale catalog',()=>{
  const id='nv:deepseek-ai/deepseek-v4-pro';
- const route={provider:'gemini',models:[id],nvidiaModels:[{id,name:'DeepSeek V4 Pro',max_tokens:16384,thinking_modes:['auto','off','high','max']}]};
- assert.equal(canSelect(id,route),true);
- assert.equal(canSelect(id,null),false);
- assert.equal(modelName(id,route),'DeepSeek V4 Pro');
- assert.equal(outputCap(id,route),16384);
- assert.deepEqual(thinkingModes(id,route),['auto','off','high','max']);
- assert.equal(normalizeThinking(id,route,'low'),'auto');
- assert.equal(explorerModels(route).find(m=>m.id===id).group,'NVIDIA NIM · Test');
+ const route={provider:'gemini',models:[id],nvidiaModels:[{id,name:'DeepSeek V4 Pro',max_tokens:16384}]};
+ assert.equal(canSelect(id,route),false);
+ assert.equal(explorerModels(route).some(m=>m.id===id),false);
 });
