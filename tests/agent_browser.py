@@ -16,6 +16,7 @@ class AgentFixture(BackendFixture):
         self.guests = 0
         self.memory = ""
         self.lost_write_ack = False
+        self.cloud_steps = []
 
     async def route(self, route):
         req = route.request
@@ -43,7 +44,9 @@ class AgentFixture(BackendFixture):
                 typ="application/javascript",
             )
         if p.endswith("/smart-worker") and req.method == "GET":
-            return await reply({"available": True, "models": ["gemini-3.1-flash-lite"]})
+            return await reply(
+                {"available": True, "models": ["gemini-3.1-flash-lite", "gemma-4-31b-it"]}
+            )
         if p.endswith("/guest-gemma"):
             if req.method == "GET":
                 return await reply(
@@ -97,9 +100,19 @@ class AgentFixture(BackendFixture):
                 self.memory = ""
             return await reply([{"note": self.memory}] if req.method == "GET" else "")
         if (
-            p == "/api/chat"
+            (p == "/api/chat" or p.endswith("/smart-worker"))
+            and req.method == "POST"
             and "bounded file workspace" in req.post_data_json["messages"][0]["content"]
         ):
+            actual = "qwen-fixture"
+            if p.endswith("/smart-worker"):
+                actual = req.post_data_json["cloud_model"]
+                self.cloud_steps.append(actual)
+                assert req.headers.get("authorization", "").startswith("Bearer ")
+                assert (
+                    "Две строки данных" in req.post_data_json["messages"][0]["content"]
+                    or "file.replace" in req.post_data_json["messages"][0]["content"]
+                )
             self.step += 1
             plan = ["Прочитать таблицу", "Записать отчёт", "Проверить"]
             if self.step == 1:
@@ -120,9 +133,7 @@ class AgentFixture(BackendFixture):
                 ensure_ascii=False,
             )
             return await reply(
-                json.dumps(
-                    {"type": "done", "model": "qwen-fixture", "content": decision, "tokens": 9}
-                ),
+                json.dumps({"type": "done", "model": actual, "content": decision, "tokens": 9}),
                 typ="application/x-ndjson",
             )
         return await super().route(route)
@@ -174,6 +185,16 @@ async def run(name, out):
             await l("#signupContinue").click()
             await expect(l("#accountName")).to_have_text("Тестовый профиль")
             await expect(l("#workMode")).to_be_enabled()
+            await l("#settings").click()
+            await l('[data-section="agent"]').click()
+            await expect(l("#agentOptions")).to_be_enabled()
+            await expect(l("#agentApproval")).to_have_value("safe")
+            await l("#agentProfile").select_option("balanced")
+            await l("#agentDefaults button[type=submit]").click()
+            await expect(l("#agentSettingsMessage")).to_have_text("Настройки сохранены.")
+            if name == "chromium":
+                await page.screenshot(path=str(out / "agent-settings.png"), animations="disabled")
+            await l("#prefs [data-close]").click()
             await l("#workMode").select_option("agent")
             await page.evaluate("""() => {
               const network = window.fetch;
@@ -194,11 +215,10 @@ async def run(name, out):
             await expect(l("#agentAttached")).to_contain_text("input.csv")
             await l("#prompt").fill("Подготовь result.md по input.csv")
             await l("#send").click()
-            await expect(l("#agentBudget")).to_be_visible()
-            assert fixture.step == 0
-            await l("#agentBudget [value=start]").click()
             await expect(l("html")).to_have_attribute("data-awaiting-agent-response", "true")
             task = next(iter(fixture.tasks.values()))
+            assert task["state"]["limits"]["steps"] == 15
+            assert task["state"]["permissions"]["approval"] == "safe"
             spent = task["state"]["usage"].copy()
             assert fixture.lost_write_ack and spent["requests"] == 3
             assert task["state"]["files"]["result.md"]["data"] == "Черновик"
@@ -219,8 +239,16 @@ async def run(name, out):
                 next(iter(fixture.tasks.values()))["state"]["files"]["result.md"]["data"]
                 == "Черновик"
             )
+            fixture.lookup = "offline"
             await page.reload()
             await expect(l("#agentPanel .agent-status")).to_have_text("Нужно подтверждение")
+            await expect(l("#serverText")).to_have_text("Axion Cloud")
+            await l("#agentPanel").get_by_role(
+                "button", name="Сменить модель для продолжения"
+            ).click()
+            await l("#modelList .ws-row").filter(has_text="Gemini 3.1 Flash-Lite").click()
+            assert fixture.cloud_steps == []
+            await expect(l("#agentPanel")).to_contain_text("Gemini 3.1 Flash-Lite")
             await l("#agentPanel").get_by_role("button", name="Подтвердить действие").click()
             await expect(l("#agentPanel .agent-status")).to_have_text("Завершено")
             await expect(l(".assistant .body").last).to_contain_text("Отчёт сохранён.")
@@ -233,7 +261,12 @@ async def run(name, out):
             assert await page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             if name == "chromium":
                 await page.screenshot(path=str(out / "agent-mobile.png"), animations="disabled")
+            assert not await l("#agentPanel .agent-log").evaluate("el=>el.open")
             final = task["state"]
+            assert [(e["from"], e["to"]) for e in final["modelHistory"]] == [
+                ("local", "gemini-3.1-flash-lite")
+            ]
+            assert fixture.cloud_steps == ["gemini-3.1-flash-lite"]
             assert (
                 final["usage"]["requests"] == 5 and final["usage"]["reserved"] > spent["reserved"]
             )
@@ -250,7 +283,7 @@ async def run(name, out):
             print(
                 name,
                 browser.version,
-                "passed: six viewports, guest signup, lost write acknowledgement, tab closure during request, lease expiry, explicit resume, retained budget, approval after reload and byte-exact download",
+                "passed: six viewports, guest signup, lost write acknowledgement, tab closure during request, lease expiry, explicit resume, retained budget, saved defaults, cross-model resume after reload and byte-exact download",
             )
         except Exception:
             print(

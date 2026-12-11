@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initial, budget, execute, context } from '../src/agent/runtime.js';
-import { bytesOf, registry, verifyFiles } from '../src/agent/tools.js';
+import {
+  bytesOf,
+  registry,
+  verifyFiles,
+  approvalNeeded,
+  validateCall,
+} from '../src/agent/tools.js';
+import { readDefaults, taskOptions } from '../src/agent/preferences.js';
 import { modeFor } from '../src/agent/modes.js';
 import { encodeDecision, nativeBody } from '../supabase/functions/axion-gemini/agent-native.ts';
 function harness(goal = 'Prepare answer.md', n = 5) {
@@ -251,4 +258,82 @@ test('a concurrent checkpoint conflict stops the old executor before any follow-
   );
   assert.equal(writes, 2);
   assert.equal(calls, 0);
+});
+
+for (const [policy, prompts] of [
+  ['ask', 2],
+  ['safe', 1],
+  ['all', 0],
+]) {
+  test('saved approval policy governs actual tool execution: ' + policy, async () => {
+    const h = harness();
+    const row = h.row;
+    row.state.permissions.approval = policy;
+    await h.store.commit(row, row.state);
+    const spec = { plan: ['Save', 'Verify'] };
+    const replies = [
+      call(1, 'file.write', { path: 'answer.md', text: 'one' }, spec),
+      call(1, 'file.replace', { path: 'answer.md', find: 'one', replacement: 'two' }, spec),
+      call(2, 'finish', { summary: 'Saved' }, spec),
+    ];
+    let pauses = 0;
+    let state = await drive(h, replies);
+    while (state.status === 'waiting_for_approval') {
+      assert.ok(++pauses <= prompts);
+      const used = state.usage.requests;
+      const resume = await drive(h, [], { model: 'second' });
+      assert.equal(resume.model, state.model);
+      assert.equal(resume.usage.requests, used);
+      state = await drive(h, replies.slice(used), { approved: true, model: 'second' });
+    }
+    assert.equal(pauses, prompts);
+    assert.equal(state.status, 'completed');
+    assert.equal(state.files['answer.md'].data, 'two');
+    assert.equal(state.usage.requests, 3);
+    assert.equal(state.log.length, 2);
+    if (prompts)
+      assert.deepEqual(
+        state.modelHistory.map((e) => [e.from, e.to]),
+        [['local', 'second']],
+      );
+    // The policy never grants tools outside the user's selected scope.
+    assert.throws(() => validateCall(state, { tool: 'github.read', args: { path: 'README.md' } }));
+    assert.throws(() => validateCall(state, { tool: 'web.search', args: { query: 'Axion' } }));
+    assert.equal(
+      approvalNeeded(registry.get('web.read'), state, { title: 'Earth' }, true),
+      policy === 'ask',
+    );
+  });
+}
+test('legacy checkpoints prompt for overwrites; defaults are isolated and validated', () => {
+  const h = harness();
+  const state = h.state;
+  state.notes = 'saved';
+  assert.equal(approvalNeeded(registry.get('project.note'), state, { text: 'replacement' }), true);
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key) => storage.get(key) || null },
+  });
+  try {
+    assert.equal(readDefaults('a').approval, 'safe');
+    storage.set(
+      'axion-v5:a:agent-defaults',
+      JSON.stringify({ approval: 'all', profile: 'balanced' }),
+    );
+    assert.equal(taskOptions(readDefaults('a')).limits.steps, 15);
+    assert.equal(readDefaults('a').approval, 'all');
+    assert.equal(readDefaults('b').approval, 'safe');
+    assert.equal(readDefaults(null).approval, 'safe');
+    storage.set(
+      'axion-v5:b:agent-defaults',
+      JSON.stringify({ approval: 'all', profile: 'invalid' }),
+    );
+    assert.equal(readDefaults('b').approval, 'safe');
+    assert.throws(() => taskOptions({ ...readDefaults('a'), repo: 'https://example.org' }));
+  } finally {
+    if (old) Object.defineProperty(globalThis, 'localStorage', old);
+    else delete globalThis.localStorage;
+  }
 });
