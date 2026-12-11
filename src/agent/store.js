@@ -35,7 +35,13 @@ export class TaskStore {
       title: state.goal.slice(0, 150),
       state,
     };
-    check(await this.query().insert(row).abortSignal(this.signal));
+    const result = await this.query().insert(row).abortSignal(this.signal);
+    if (result.error && (!result.status || result.status >= 500)) {
+      // The INSERT may have reached PostgreSQL before the connection closed.
+      // This random ID belongs to this attempt. Never insert a replacement row.
+      return this.get(row.id);
+    }
+    check(result);
     return { ...row, rev: 0 };
   }
   async list(chat, projectsOnly = false) {
@@ -58,18 +64,22 @@ export class TaskStore {
   }
   async commit(row, state) {
     const rev = row.rev + 1;
-    const rows = check(
-      await this.query()
-        .update({ state, rev })
-        .eq('id', row.id)
-        .eq('owner', this.owner)
-        .eq('rev', row.rev)
-        .select('rev')
-        .abortSignal(this.signal),
-    );
-    if (rows.length !== 1) throw Error('Задача изменилась в другой вкладке. Откройте её заново.');
+    const next = { ...state, checkpointId: crypto.randomUUID() };
+    const result = await this.query()
+      .update({ state: next, rev })
+      .eq('id', row.id)
+      .eq('owner', this.owner)
+      .eq('rev', row.rev)
+      .select('rev')
+      .abortSignal(this.signal);
+    if (result.error && result.status > 0 && result.status < 500) check(result);
+    if (result.error || result.data?.length !== 1) {
+      const saved = await this.get(row.id);
+      if (saved.rev !== rev || saved.state.checkpointId !== next.checkpointId)
+        throw Error('Запись шага не подтверждена. Откройте сохранённую задачу заново.');
+    }
     row.rev = rev;
-    row.state = state;
+    row.state = next;
   }
   async remove(row) {
     const rows = check(

@@ -15,6 +15,7 @@ class AgentFixture(BackendFixture):
         self.step = 0
         self.guests = 0
         self.memory = ""
+        self.lost_write_ack = False
 
     async def route(self, route):
         req = route.request
@@ -77,6 +78,13 @@ class AgentFixture(BackendFixture):
                 if q["rev"] != ["eq." + str(r["rev"])]:
                     return await reply([])
                 r.update(req.post_data_json)
+                state = r["state"]
+                if not self.lost_write_ack and any(
+                    entry["tool"] == "file.write" and entry["ok"] for entry in state["log"]
+                ):
+                    self.lost_write_ack = True
+                    # The server committed the new file before the connection dropped.
+                    return await route.abort()
                 return await reply([{"rev": r["rev"]}])
             if req.method == "DELETE":
                 self.tasks.pop(key)
@@ -99,7 +107,7 @@ class AgentFixture(BackendFixture):
             elif self.step == 2:
                 assert "records" in req.post_data_json["messages"][0]["content"]
                 step, tool, args = 2, "file.write", {"path": "result.md", "text": "Черновик"}
-            elif self.step == 3:
+            elif self.step in (3, 4):
                 step, tool, args = (
                     2,
                     "file.replace",
@@ -167,6 +175,19 @@ async def run(name, out):
             await expect(l("#accountName")).to_have_text("Тестовый профиль")
             await expect(l("#workMode")).to_be_enabled()
             await l("#workMode").select_option("agent")
+            await page.evaluate("""() => {
+              const network = window.fetch;
+              let requests = 0;
+              window.fetch = async (url, opts) => {
+                if (!String(url).endsWith('/api/chat') || !opts?.body?.includes('bounded file workspace'))
+                  return network(url, opts);
+                const count = ++requests;
+                const response = await network(url, opts);
+                if (count !== 3) return response;
+                document.documentElement.dataset.awaitingAgentResponse = "true";
+                return new Promise(() => {});
+              };
+            }""")
             await l("#agentFiles").set_input_files(
                 {"name": "input.csv", "mimeType": "text/csv", "buffer": b"a,b\n1,2"}
             )
@@ -176,6 +197,23 @@ async def run(name, out):
             await expect(l("#agentBudget")).to_be_visible()
             assert fixture.step == 0
             await l("#agentBudget [value=start]").click()
+            await expect(l("html")).to_have_attribute("data-awaiting-agent-response", "true")
+            task = next(iter(fixture.tasks.values()))
+            spent = task["state"]["usage"].copy()
+            assert fixture.lost_write_ack and spent["requests"] == 3
+            assert task["state"]["files"]["result.md"]["data"] == "Черновик"
+            await page.close()
+            page = await ctx.new_page()
+            page.set_default_timeout(6500)
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            l = page.locator
+            await page.goto(base)
+            resume = l("#agentPanel").get_by_role("button", name="Продолжить")
+            await expect(resume).to_be_disabled()
+            await expect(resume).to_be_enabled(timeout=80000)
+            assert fixture.step == 3 and task["state"]["usage"] == spent
+            await resume.click()
             await expect(l("#agentPanel .agent-status")).to_have_text("Нужно подтверждение")
             assert (
                 next(iter(fixture.tasks.values()))["state"]["files"]["result.md"]["data"]
@@ -195,7 +233,16 @@ async def run(name, out):
             assert await page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             if name == "chromium":
                 await page.screenshot(path=str(out / "agent-mobile.png"), animations="disabled")
-            assert fixture.step == 4 and not errors and not fixture.problems, (
+            final = task["state"]
+            assert (
+                final["usage"]["requests"] == 5 and final["usage"]["reserved"] > spent["reserved"]
+            )
+            assert [e["tool"] for e in final["log"] if e["ok"]] == [
+                "data.inspect",
+                "file.write",
+                "file.replace",
+            ]
+            assert fixture.step == 5 and not errors and not fixture.problems, (
                 fixture.step,
                 errors,
                 fixture.problems,
@@ -203,7 +250,7 @@ async def run(name, out):
             print(
                 name,
                 browser.version,
-                "passed: six viewports, 5 guest completions, signup, upload, real file edits, approval, reload, SHA verification and byte-exact download",
+                "passed: six viewports, guest signup, lost write acknowledgement, tab closure during request, lease expiry, explicit resume, retained budget, approval after reload and byte-exact download",
             )
         except Exception:
             print(

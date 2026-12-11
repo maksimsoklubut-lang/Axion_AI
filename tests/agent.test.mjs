@@ -198,3 +198,57 @@ test('GitHub publication accepts verified documents only and reconciles an exist
   state.outputs = ['program.js'];
   await assert.rejects(artifacts({ id, state }, 'sample/docs'), /documents_only/);
 });
+
+test('a late checkpoint acknowledgement cannot start a request after the time limit', async (t) => {
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  const h = harness();
+  const task = h.row;
+  task.state.limits.timeMs = 10000;
+  const store = {
+    ...h.store,
+    async commit(row, next) {
+      await h.store.commit(row, next);
+      if (next.usage.requests === 1) now += 11000;
+    },
+  };
+  let calls = 0;
+  const provider = {
+    maxOutput: 100,
+    prepare: () => 'prompt',
+    next() {
+      calls++;
+    },
+  };
+  const final = await execute({ row: task, store, provider, signal: new AbortController().signal });
+  assert.equal(final.status, 'failed');
+  assert.equal(calls, 0);
+  assert.equal(final.usage.requests, 0);
+  assert.equal(final.usage.reserved, 0);
+});
+
+test('a concurrent checkpoint conflict stops the old executor before any follow-up writes', async () => {
+  const h = harness();
+  let writes = 0;
+  const store = {
+    ...h.store,
+    async commit(row, state) {
+      if (++writes >= 2) throw Error('revision conflict');
+      await h.store.commit(row, state);
+    },
+  };
+  let calls = 0;
+  const provider = {
+    maxOutput: 100,
+    prepare: () => 'prompt',
+    next() {
+      calls++;
+    },
+  };
+  await assert.rejects(
+    execute({ row: h.row, store, provider, signal: new AbortController().signal }),
+    /revision conflict/,
+  );
+  assert.equal(writes, 2);
+  assert.equal(calls, 0);
+});
