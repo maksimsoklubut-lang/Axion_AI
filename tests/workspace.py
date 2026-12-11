@@ -31,6 +31,8 @@ class Cloud(BackendFixture):
                 content_type="application/javascript",
                 body="""window.AXION_CONFIG={supabaseUrl:'https://fixture.supabase.co',publishableKey:'sb_publishable_test',allowedTunnelHosts:['compute.axion.test','second.axion.test'],allowedTunnelSuffixes:[]};""",
             )
+        if path == "/functions/v1/guest-gemma" and req.method == "GET":
+            return await route.fulfill(headers={"Access-Control-Allow-Origin":"*"},json={"available":True,"guest":True,"models":MODELS[-2:]})
         if path != "/functions/v1/smart-worker" or req.method == "OPTIONS":
             return await super().route(route)
         assert req.headers.get("authorization", "").startswith("Bearer ")
@@ -92,16 +94,13 @@ async def run(browser_name, out):
         l = page.locator
 
         async def nav(key):
-            if not await l("#workspaceNav").is_visible() or await l("#sidebar").evaluate(
-                "n=>n.inert"
-            ):
-                await l("#openSide").click()
-            await l("[data-route=" + key + "]").click()
+            await page.evaluate("(key) => {location.hash='/'+key}",key)
+            await expect(l("#layout")).to_have_attribute("data-section",key)
 
         async def shot(name):
             if browser_name == "chromium":
                 await page.evaluate("document.getElementById('modulePage').scrollTop=0")
-                if await l("#notice").is_visible():
+                if await l("#notice").is_visible() and not await l("dialog[open]").count():
                     await l("#dismiss").click()
                 await page.evaluate("document.fonts.ready")
                 await page.screenshot(path=str(out / (name + ".png")), animations="disabled")
@@ -116,7 +115,7 @@ async def run(browser_name, out):
             await page.goto(base)
             await expect(l("#localStatus")).to_have_text("Сервер выключен")
             await expect(l("html")).to_have_attribute("data-interface","simple")
-            await l("#interfaceMode").click()
+            await l("#settings").click();await l("[data-section=advanced]").click();await l("#interfaceMode").click();await close("#prefs")
             await shot("home-desktop")
             await l("#settings").click()
             await l("#theme").select_option("light")
@@ -125,8 +124,8 @@ async def run(browser_name, out):
             await l("#settings").click()
             await l("#theme").select_option("dark")
             await close("#prefs")
-            await l("#exploreModels").click()
-            await expect(l(".explorer-row")).to_have_count(11)
+            await l("#composerModel").click()
+            await expect(l(".explorer-row")).to_have_count(10)
             await l(".star").nth(3).click()
             await l("#modelStars").click()
             await expect(l(".explorer-row")).to_have_count(1)
@@ -166,15 +165,12 @@ async def run(browser_name, out):
             await l("#settingsQuery").fill("Акцент")
             await l("#ws-accent").select_option("mint")
             await expect(l("html")).to_have_attribute("data-accent", "mint")
-            await l("#settingsQuery").fill("Главная")
-            await l("#ws-homeRecent").uncheck()
             await close("#prefs")
-            await expect(l("#recentChatSection")).to_be_hidden()
             await l("#settings").click()
             await l("[data-section=advanced]").click()
             await page.get_by_role("button", name="Восстановить оформление").click()
             await close("#prefs")
-            await expect(l("#recentChatSection")).to_be_visible()
+            await expect(l("html")).to_have_attribute("data-accent","violet")
             for w, h in [
                 (360, 800),
                 (390, 844),
@@ -210,11 +206,11 @@ async def run(browser_name, out):
             await page.set_viewport_size({"width": 1366, "height": 768})
             await nav("home")
             await l("#account").click()
-            await l("#menuAuth").click()
+            await l("#menuAuth").click();await l("#signupContinue").click()
             await expect(l("#accountName")).to_have_text("Тестовый профиль")
             await expect(l("#cloudStatus")).to_have_text("Доступно")
             for i, (ident, name) in enumerate(zip(["auto"] + MODELS, ["Auto"] + NAMES)):
-                await l("#exploreModels").click()
+                await l("#composerModel").click()
                 if i == 0:
                     await shot("model-explorer")
                 await l(".explorer-row .ws-row").filter(

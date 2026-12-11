@@ -1,3 +1,4 @@
+import {nativeBody,encodeDecision} from './agent-native.ts';
 // Axion cloud fallback. No keys or user messages are logged.
 const origin = 'https://maksimsoklubut-lang.github.io';
 const models = {
@@ -270,7 +271,9 @@ function orThinking(modes: string[],effort: unknown) {
   if(mode==='off')return {effort:'none'};
   return {effort:mode};
 }
-type OrModel = {id:string; name:string; max_tokens:number; context:number; reasoning:boolean; thinking_modes:string[]};
+// Opt in only models whose native transport has been validated for this deployment.
+function googleNativeModels(){return (env('AXION_AGENT_NATIVE_MODELS')||'').split(',').map(x=>x.trim()).filter(x=>x.startsWith('gemini-')&&Object.hasOwn(models,x));}
+type OrModel = {id:string; name:string; max_tokens:number; context:number; native_tools:boolean; reasoning:boolean; thinking_modes:string[]};
 let orCache: {until:number; models:OrModel[]} | null = null;
 function zeroPrice(x: unknown) {
   return (typeof x==='string' && x.trim()!=='' || typeof x==='number') && Number(x)===0;
@@ -296,7 +299,7 @@ async function freeCatalog(): Promise<OrModel[]> {
     const completion = Math.floor(Number(m.top_provider?.max_completion_tokens));
     const max = Math.min(131072, context, completion>0 ? completion : 4096);
     result.push({id:'or:'+m.id,name:String(m.name || m.id).slice(0,120),max_tokens:max,context,
-      reasoning:orReasoningModes(m).length>1,thinking_modes:orReasoningModes(m)});
+      native_tools:Array.isArray(m.supported_parameters)&&['tools','tool_choice'].every(k=>m.supported_parameters.includes(k)),reasoning:orReasoningModes(m).length>1,thinking_modes:orReasoningModes(m)});
   }
   orCache={until:Date.now()+60000,models:result};
   return result;
@@ -352,7 +355,7 @@ Deno.serve(async (req) => {
       } catch {googleSources=['server'];}
       let advancedReady=false;
       try {advancedReady=(!googleEnabled() || googleManaged) && await advancedAllowed(base,admin,user.id,googleSources[0]||null);} catch {}
-      return json({available:true,google_advanced:advancedReady,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>(!m.startsWith('glm-')||zaiEnabled) && (!advancedGoogleModels.has(m)||advancedReady)),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:13,google_thinking_levels:GOOGLE_LEVELS});
+      return json({available:true,google_advanced:advancedReady,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>(!m.startsWith('glm-')||zaiEnabled) && (!advancedGoogleModels.has(m)||advancedReady)),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:13,agent_native:[...googleNativeModels(),...catalog.filter(m=>m.native_tools).map(m=>m.id)],google_thinking_levels:GOOGLE_LEVELS});
     }
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
@@ -424,6 +427,7 @@ Deno.serve(async (req) => {
       googleKey=await takeKey(base,admin,user.id,googleSource,'google',isAdvanced);
       if(!googleKey)return json({error:'key_source_changed'},409);
     }
+    const native=payload.agent_protocol==='native-step-v1' && (isOr?orModel?.native_tools:isGoogle&&googleNativeModels().includes(model));
     const requestedThinking=payload.reasoning_effort;
     const googleConfig=isGoogle?googleThinking(model,requestedThinking):null;
     const orConfig=isOr?orThinking(orModel!.thinking_modes,requestedThinking):null;
@@ -441,7 +445,7 @@ Deno.serve(async (req) => {
       if (isOr) {
         upstream = await fetch('https://openrouter.ai/api/v1/chat/completions',{
           method:'POST',headers:{Authorization:'Bearer '+orKey,'Content-Type':'application/json','HTTP-Referer':origin,'X-Title':'Axion AI'},
-          body:JSON.stringify({model:orModel!.id.slice(3),stream:true,max_tokens:Math.floor(max),
+          body:JSON.stringify({model:orModel!.id.slice(3),stream:true,...(native?nativeBody(true):{}),max_tokens:Math.floor(max),
             provider:{max_price:{prompt:0,completion:0,request:0},data_collection:'deny',zdr:true,allow_fallbacks:false},
             ...(orConfig ? {reasoning:orConfig} : {}),
             messages:[{role:'system',content:'You are an AI assistant in Axion. Answer in the user language. Do not claim access to local files, tools or live web search.'},...input.map(m=>({role:m.role,content:m.content}))]}),
@@ -460,7 +464,7 @@ Deno.serve(async (req) => {
         headers: { 'x-goog-api-key': googleKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: 'You are ' + models[model as Model] + ', a cloud model in Axion. Answer in the user language. Be clear about limitations; do not claim access to local files, tools or live web search.' }] },
-          contents, generationConfig: { maxOutputTokens: Math.floor(max), candidateCount: 1, ...(googleConfig?{thinkingConfig:googleConfig}:{}) }
+          ...(native?nativeBody(false):{}), contents, generationConfig: { maxOutputTokens: Math.floor(max), candidateCount: 1, ...(googleConfig?{thinkingConfig:googleConfig}:{}) }
         }),
         signal: abort.signal,
       });
@@ -482,6 +486,7 @@ Deno.serve(async (req) => {
       async start(controller) {
         let content = '', reason = '', remainder = '', finish = '', tokens: number | undefined, inputTokens: number | undefined, thoughtTokens: number | undefined;
         let streamFailure: ReturnType<typeof orFailure> | ReturnType<typeof googleFailure> | null = null;
+        let callName='', callArgs='', nativeDecisions=0;
         const emit = (event: unknown) => controller.enqueue(enc.encode(JSON.stringify(event) + '\n'));
         function parse(block: string) {
           const data = block.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n');
@@ -497,6 +502,11 @@ Deno.serve(async (req) => {
           }
           if (isZai || isOr) {
             const c = e.choices?.[0], d = c?.delta;
+            if(native && Array.isArray(d?.tool_calls)) for(const call of d.tool_calls){
+              if(call.index!==0)throw Error('multiple_agent_calls');
+              callName+=call.function?.name||'';callArgs+=call.function?.arguments||'';
+              if(callName.length>80||callArgs.length>80000)throw Error('agent_call_size');
+            }
             const thought = d?.reasoning_content ?? d?.reasoning;
             if (typeof thought === 'string' && thought) {
               reason += thought;
@@ -516,6 +526,10 @@ Deno.serve(async (req) => {
           }
           const c = e.candidates?.[0];
           for (const part of c?.content?.parts || []) {
+            if(native&&part.functionCall){
+              if(++nativeDecisions>1)throw Error('multiple_agent_calls');
+              content=encodeDecision(part.functionCall.name,part.functionCall.args);continue;
+            }
             if (typeof part.text !== 'string') continue;
             if(part.thought===true) {
               reason+=part.text;
@@ -543,6 +557,8 @@ Deno.serve(async (req) => {
             if (remainder.length > 2000000) throw Error('event_size');
           }
           parse(remainder + dec.decode());
+          if(native&&isOr)content=encodeDecision(callName,JSON.parse(callArgs));
+          if(native&&!isOr&&nativeDecisions!==1)throw Error('missing_agent_call');
           if (!content || !finish) throw Error('empty_or_interrupted');
           emit({ type: 'done', content, reason, tokens, input_tokens:inputTokens, reasoning_tokens:thoughtTokens, thinking_mode:thinkingMode, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
           controller.close();

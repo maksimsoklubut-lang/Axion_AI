@@ -1,7 +1,8 @@
+import {modeFor} from './src/agent/modes.js';
 import { createGuestReminder } from './src/guest-reminder.js?v=1';
 import { authModes,validPassword,authMessage,callbackURL } from './src/email-auth.js?v=1';
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
-import { mountWorkspace } from './src/workspace/workspace.js?v=router-clean-1';
+import { mountWorkspace } from './src/workspace/workspace.js?v=agent-6';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=5';
 import { isGuestGemma,GUEST_GEMMA_IDS,canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=router-clean-1';
 import { recordUsage } from './src/workspace/telemetry.js';
@@ -22,7 +23,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=router-clean-1';
+import { Backend } from './src/service.js?v=agent-6';
 import { messageNode, clearPreview } from './src/messages.js';
 import {
   installShell,
@@ -67,6 +68,7 @@ const routeTarget = () => service?.chatTarget();
 const chatTarget = () => (canSelect(selectedModel, routeTarget()) ? routeTarget() : null);
 const ready = () => !!chatTarget() && (!!owner() || (chatTarget()?.guest===true&&isGuestGemma(selectedModel))) && !conflict;
 const localReady = () => ready() && chatTarget()?.provider !== 'gemini';
+let agentPanel, agentPromise;
 let cloudConsentEpoch = -1, guestConsentEpoch=-1;
 let thinkingScope='', thinkingChoice=new Map();
 function validJob(job) {
@@ -159,7 +161,13 @@ function controls() {
   $('send').hidden = generating;
   $('stop').hidden = !generating;
   $('stop').disabled = !!busy?.controller.signal.aborted;
-  $('attach').disabled = blocked || !localReady();
+  const selectedMode=$('workMode'), guest=!owner();
+  const canThink=supportsThinking(selectedModel,routeTarget());
+  selectedMode.querySelector('[value=think]').disabled=guest||!canThink;
+  for(const name of ['auto','agent'])selectedMode.querySelector('[value='+name+']').disabled=guest;
+  if(guest||selectedMode.value==='think'&&!canThink)selectedMode.value='chat';
+  selectedMode.disabled=blocked||guest;document.documentElement.dataset.workMode=selectedMode.value;
+  $('attach').disabled = blocked || (selectedMode.value==='agent'?!owner():!localReady());
   const cloud = routeTarget()?.provider === 'gemini';
   const route=routeTarget();
   const thinkingModel=cloud?(route?.models?.length===1?route.models[0]:selectedModel):'local';
@@ -307,7 +315,7 @@ function updateServer(moved = false) {
   if (moved) {
     clearFiles();
     if (
-      (busy?.kind === 'generation' && busy.target?.provider !== 'gemini') ||
+      (['agent','generation'].includes(busy?.kind) && busy.target?.provider !== 'gemini') ||
       busy?.kind === 'upload'
     ) {
       busy.controller.abort('server');
@@ -405,6 +413,8 @@ function render(jump = true) {
   renderHistory();
   updateAccount();
   workspace?.render();
+  if(agentPanel)void agentPanel.restore(c);
+  else if(c?.messages?.some(m=>m.meta?.startsWith('Axion Agent · ')))void loadAgent().then(p=>p.restore(current())).catch(errorNotice);
   fitPrompt();
 }
 function clearFiles() {
@@ -511,6 +521,7 @@ async function save(c, job) {
 }
 async function loadAccount(next, restoredDraft='') {
   const mine = ++epoch;
+  agentPanel?.reset();$('workMode').value='chat';
   accountLife.abort();
   accountLife = new AbortController();
   busy?.controller.abort('account');
@@ -835,6 +846,7 @@ async function importFile(file) {
   });
 }
 async function upload(list) {
+  if(owner()&&$('workMode').value==='agent'){const mine=epoch,p=await loadAgent();if(mine===epoch)p.stage(list);return;}
   if (!list.length || locked()) return;
   if (!localReady()) {
     notify('Для загрузки файлов нужен работающий Kaggle. В облачном режиме доступен только текст.');
@@ -913,7 +925,7 @@ async function send(options = {}) {
   if(!ready())return;
   const attachments = options.attachments || files.slice(),
     text =
-      options.text ||
+      options.agentResume?.state.goal || options.text ||
       $('prompt').value.trim() ||
       (attachments.length ? 'Проанализируй вложения.' : '');
   if (!text) return;
@@ -957,8 +969,29 @@ async function send(options = {}) {
   if(isGoogle && googleSource && !window.confirm('Google AI Studio · источник ключа: '+keySourceName(googleSource)+'. История передаётся Google; тариф и правила обработки данных зависят от проекта владельца. Не отправляйте конфиденциальную информацию. Продолжить?'))return;
   const advancedGoogle=isGoogle && isAdvancedGoogle(cloudModel);
   if(advancedGoogle && (!googleSource || !window.confirm('Новая Gemini: доступ и стоимость зависят от проекта Google. Подтвердить использование выбранного ключа для этой модели?')))return;
-  const reasoningEffort = normalizeThinking(target.provider==='gemini'?cloudModel:'local',target,$('thinking').value);
+  const choice=options.agentResume?'agent':options.branch?'chat':$('workMode').value;
+  const mode=modeFor(choice,text,owner(),supportsThinking(cloudModel||'local',target));
+  const levels=thinkingModes(cloudModel||'local',target);
+  const effort=mode==='think'?($('thinking').value==='off'||$('thinking').value==='auto'?(levels.includes('medium')?'medium':levels.at(-1)):$('thinking').value):levels.includes('off')?'off':levels.includes('minimal')?'minimal':'auto';
+  const reasoningEffort = normalizeThinking(target.provider==='gemini'?cloudModel:'local',target,effort);
   const routedModel = cloudRequestModel(cloudModel, target, reasoningEffort);
+  if(mode==='agent'){
+    if(!owner()||guest)return;
+    if(attachments.length){notify('Прикрепите текстовые файлы в режиме Agent.');return;}
+    const job=begin('agent');if(!job)return;job.target=target;
+    try{
+      const panel=await loadAgent();if(!validJob(job))return;
+      await panel.run({job,goal:text,model:cloudModel||'local',target,resume:options.agentResume,approved:options.agentApproved,
+        params:{...(routedModel?{cloud_model:routedModel}:{}),reasoning_effort:reasoningEffort,...(isOr?{openrouter_consent:true,openrouter_source:target.openrouterSource}:{}),...(isGoogle&&googleSource?{google_consent:true,google_source:googleSource,google_advanced_consent:advancedGoogle}:{})},
+        async prepareChat(id,row){if(!validJob(job))throw Error('Сессия изменилась.');
+          const c=current()||{...makeChat(),id};if(!chats.includes(c))chats.unshift(c);active=c.id;archive=false;
+          if(c.title==='Новый чат')c.title=text.slice(0,55);
+          c.messages.push({role:'user',content:text},{role:'assistant',content:'Рабочая область задачи',meta:'Axion Agent · '+row.id});
+          await save(c,job);if(!validJob(job))return;$('prompt').value='';drafts.delete(active);render();
+        }
+      });
+    }catch(e){if(validJob(job))errorNotice(e);}finally{finish(job);}return;
+  }
   const job = begin('generation');
   if (!job) return;
   job.target = target;
@@ -1101,7 +1134,7 @@ $('stop').onclick = () => {
   busy?.controller.abort('user');
   controls();
 };
-$('attach').onclick = () => $('file').click();
+$('attach').onclick = () => $($('workMode').value==='agent'?'agentFiles':'file').click();
 $('file').onchange = () => {
   upload([...$('file').files]);
   $('file').value = '';
@@ -1320,9 +1353,22 @@ async function start() {
     );
   }
 }
+async function loadAgent(){
+ if(!agentPromise)agentPromise=import('./src/agent/panel.js').then(({createPanel})=>agentPanel=createPanel({
+   db:()=>db,service:()=>service,owner,life:()=>accountLife.signal,epoch:()=>epoch,chat:current,chatId:()=>active||newId(),open:selectChat,
+   mode:()=>$('workMode').value,scroll:()=>requestAnimationFrame(()=>$('agentPanel').scrollIntoView({block:'nearest'})),
+   resume:(r,approved)=>send({agentResume:r,agentApproved:approved}),
+   async completed(r,job){const c=current(),m=c?.messages.find(m=>m.meta==='Axion Agent · '+r.id);if(m&&validJob(job)){m.content=r.state.summary+'\n\n'+r.state.outputs.join(' · ');await save(c,job);if(validJob(job))renderMessages(false);}}
+ })).catch(e=>{agentPromise=null;throw e;});
+ return agentPromise;
+}
+$('manageAgent').onclick=async()=>{if(!owner())return showSignup();$('prefs').close();try{await (await loadAgent()).manage();}catch(e){errorNotice(e);}};
+$('workMode').onchange=controls;
+$('agentFiles').onchange=async()=>{const mine=epoch,selected=[...$('agentFiles').files];$('agentFiles').value='';const p=await loadAgent();if(mine===epoch&&owner())p.stage(selected);};
 workspace = mountWorkspace({
   chats: () => chats,
   current,
+  manageAgentProjects:async()=>{try{await (await loadAgent()).manage(true);}catch(e){errorNotice(e);}},
   owner,
   scope: () => owner() || 'guest',
   epoch: () => epoch,
