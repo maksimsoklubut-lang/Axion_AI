@@ -140,6 +140,7 @@ function entry(s, call, ok, result) {
     step: call.step,
     label: s.plan[call.step - 1] || '',
     tool: call.tool,
+    model: call.model || s.actualModel || s.model,
     ok,
     result,
   });
@@ -162,6 +163,7 @@ export async function execute({
   row,
   store,
   provider,
+  model,
   memory = '',
   signal,
   onUpdate = () => {},
@@ -170,7 +172,22 @@ export async function execute({
 }) {
   let s = structuredClone(row.state);
   if (!resumable(s)) throw Error('Эта задача завершена или занята другим исполнителем.');
+  approved = approved === true && s.status === 'waiting_for_approval' && Boolean(s.pending);
   if (s.status === 'waiting_for_approval' && !approved) return s;
+  if (model && model !== s.model) {
+    s.modelHistory = [
+      ...(s.modelHistory || []),
+      {
+        from: s.model,
+        to: model,
+        afterRequests: s.usage.requests,
+        at: new Date().toISOString(),
+      },
+    ].slice(-30);
+    if (s.pending && !s.pending.model) s.pending.model = s.actualModel || s.model;
+    s.model = model;
+    s.actualModel = '';
+  }
   let tick = Date.now();
   if (s.until && s.touched)
     s.usage.elapsed += Math.max(0, Math.min(s.until, Date.now()) - s.touched);
@@ -239,7 +256,12 @@ export async function execute({
           s.formatErrors = 0;
           s.plan = call.plan;
           s.outputs = call.outputs;
-          s.pending = { step: call.step, tool: call.tool, args: call.args };
+          s.pending = {
+            step: call.step,
+            tool: call.tool,
+            args: call.args,
+            model: reply.model || s.model,
+          };
           s.actualModel = reply.model || s.actualModel;
         } catch (error) {
           s.issue = String(error.message).slice(0, 400);
@@ -291,7 +313,7 @@ export async function execute({
       const tool = validateCall(s, call),
         sig = signature(call);
       const cached = tool.risk === 'external' && s.cache.find((o) => o.key === sig);
-      if (!cached && approvalNeeded(tool, s, call.args) && !approved) {
+      if (approvalNeeded(tool, s, call.args, Boolean(cached)) && !approved) {
         await checkpoint('waiting_for_approval', true);
         return s;
       }

@@ -17,7 +17,7 @@
     <link rel="stylesheet" href="style.css" />
     <script src="src/theme-init.js?v=simple-1"></script>
     <link rel="stylesheet" href="workspace.css?v=email-auth-1" />
-  <link rel="stylesheet" href="agent.css">
+  <link rel="stylesheet" href="agent.css?v=settings-1">
   </head>
   <body>
     <a class="skip" href="#prompt">К сообщению</a>
@@ -407,7 +407,7 @@
           ><button data-section="intelligence">
             <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers" /></svg
             >Интеллект</button
-          ><button data-section="research">
+          ><button data-section="agent"><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#branch"/></svg>Агент</button><button data-section="research">
             <svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#globe" /></svg
             >Поиск</button
           ><button data-section="account">
@@ -487,6 +487,36 @@
               ><span>Самопроверка</span><input type="checkbox" id="verify" checked
             /></label>
           </section>
+          <section data-pane="agent" hidden>
+            <h3>Агент</h3>
+            <p id="agentDefaultsHint">Настройки для новых задач этого аккаунта в этом браузере.</p>
+            <form id="agentDefaults" class="agent-form">
+              <fieldset id="agentOptions" disabled>
+                <label>Подтверждения<select id="agentApproval">
+                  <option value="ask">Спрашивать каждое действие</option>
+                  <option value="safe" selected>Разрешить безопасные</option>
+                  <option value="all">Разрешить все</option>
+                </select></label>
+                <p id="agentPolicyHint"></p>
+                <label>Бюджет задачи<select id="agentProfile"><option value="eco">Eco · до 5 шагов</option><option value="balanced">Balanced · до 15 шагов</option><option value="advanced">Advanced · до 30 шагов</option><option value="custom">Свой предел</option></select></label>
+                <div id="agentCustom" hidden>
+                  <label>Число шагов<input type="number" id="agentIterations" min="1" max="30" value="5" required></label>
+                  <label>Запросы<input id="limitRequests" type="number" min="1" max="30" placeholder="По числу шагов"></label>
+                  <label>Бюджет токенов<input id="limitTokens" type="number" min="1000" max="300000" placeholder="Автоматически"></label>
+                  <label>Время, секунд<input id="limitTime" type="number" min="10" max="900" placeholder="Автоматически"></label>
+                </div>
+                <details><summary>Источники и память</summary>
+                  <label><input id="agentResearch" type="checkbox"> Разрешить поиск и чтение Wikipedia</label>
+                  <label>Публичный репозиторий GitHub для чтения<input id="agentRepo" placeholder="owner/repo" maxlength="140"></label>
+                  <label><input id="agentMemoryUse" type="checkbox"> Использовать мою заметку</label>
+                  <label><input id="agentReuse" type="checkbox"> Использовать файлы предыдущей задачи этого чата</label>
+                </details>
+                <button class="agent-primary" type="submit">Сохранить настройки</button>
+              </fieldset>
+              <p id="agentSettingsMessage" role="status"></p>
+            </form>
+            <button type="button" id="manageAgent" class="ws-button">Задачи и память агента</button>
+          </section>
           <section data-pane="research" hidden>
             <h3>Интернет-поиск</h3>
             <label class="field"
@@ -515,7 +545,7 @@
             </div>
             <input id="importFile" type="file" accept=".json,application/json" hidden />
           </section>
-          <section data-pane="advanced" hidden><button type="button" id="interfaceMode" class="nav-row" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers"/></svg><span>Расширенный режим</span></button><button id="manageAgent" class="ws-button">Задачи и память агента</button><button id="manageKeys" class="ws-button">Community Keys</button>
+          <section data-pane="advanced" hidden><button type="button" id="interfaceMode" class="nav-row" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="assets/icons.svg#layers"/></svg><span>Расширенный режим</span></button><button id="manageKeys" class="ws-button">Community Keys</button>
             <h3>Система</h3>
             <div id="diagnostics"></div>
             <button id="reconnect">Проверить соединение</button
@@ -581,13 +611,8 @@
     </dialog>
     <noscript>Для работы чата включите JavaScript.</noscript>
     <input hidden type="file" id="agentFiles" multiple accept=".md,.txt,.csv,.json,.js,.ts,.py,.html,.css,.yaml,.yml,.xml">
-    <dialog id="agentBudget" aria-labelledby="budgetTitle"><form method="dialog" class="agent-form"><h2 id="budgetTitle">Запустить агента</h2><p>Агент передаст задачу и выбранные данные модели. Файлы и ход работы сохраняются в вашем аккаунте.</p>
-    <label>Бюджет<select id="agentProfile"><option value="eco">Eco · до 5 шагов</option><option value="balanced">Balanced · до 15</option><option value="advanced">Advanced · до 30</option><option value="custom">Свой предел</option></select></label>
-    <label>Число шагов<input type="number" id="agentIterations" min="1" max="30" value="5"></label><div id="agentCustom" hidden><label>Запросы<input id="limitRequests" type="number" min="1" max="30" placeholder="По числу шагов"></label><label>Бюджет токенов<input id="limitTokens" type="number" min="1000" max="300000" placeholder="Автоматически"></label><label>Время, секунд<input id="limitTime" type="number" min="10" max="900" placeholder="Автоматически"></label></div><output id="agentLimits"></output>
-    <details><summary>Источники и память</summary><label><input id="agentResearch" type="checkbox"> Разрешить поиск и чтение Wikipedia</label><label>Публичный GitHub-репозиторий для чтения<input id="agentRepo" placeholder="owner/repo" maxlength="140"></label><label><input id="agentMemoryUse" type="checkbox"> Использовать мою сохранённую заметку</label><label><input id="agentReuse" type="checkbox"> Использовать файлы предыдущей задачи этого чата</label></details>
-    <div class="agent-actions"><button value="cancel" formnovalidate>Назад</button><button value="start" class="agent-primary">Запустить</button></div></form></dialog>
-    <dialog id="agentManage" aria-labelledby="agentManageHeading"><header><h2 id="agentManageHeading">Задачи и память</h2><button data-close aria-label="Закрыть">×</button></header><label class="ws-field">Моя заметка для агента<textarea id="agentMemory" maxlength="1200"></textarea></label><p>Пустая заметка удаляет запись. Передача модели включается отдельно для каждой задачи.</p><button id="agentSaveMemory">Сохранить заметку</button><h3>Сохранённые задачи</h3><div id="agentTasks"></div></dialog>
+    <dialog id="agentManage" aria-labelledby="agentManageHeading"><header><h2 id="agentManageHeading">Задачи и память</h2><button data-close aria-label="Закрыть">×</button></header><label class="ws-field">Моя заметка для агента<textarea id="agentMemory" maxlength="1200"></textarea></label><p>Пустая заметка удаляет запись. Использование заметки задаётся в настройках агента.</p><button id="agentSaveMemory">Сохранить заметку</button><h3>Сохранённые задачи</h3><div id="agentTasks"></div></dialog>
     <script src="config.js"></script>
-    <script type="module" src="app.js?v=agent-6"></script>
+    <script type="module" src="app.js?v=agent-settings-1"></script>
   </body>
 </html>

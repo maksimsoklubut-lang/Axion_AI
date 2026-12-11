@@ -4,7 +4,7 @@ import { authModes,validPassword,authMessage,callbackURL } from './src/email-aut
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
 import { mountWorkspace } from './src/workspace/workspace.js?v=agent-6';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=5';
-import { isGuestGemma,GUEST_GEMMA_IDS,canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=router-clean-1';
+import { modelName, isGuestGemma,GUEST_GEMMA_IDS,canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=router-clean-1';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -69,6 +69,12 @@ const chatTarget = () => (canSelect(selectedModel, routeTarget()) ? routeTarget(
 const ready = () => !!chatTarget() && (!!owner() || (chatTarget()?.guest===true&&isGuestGemma(selectedModel))) && !conflict;
 const localReady = () => ready() && chatTarget()?.provider !== 'gemini';
 let agentPanel, agentPromise;
+const agentCloudConsent = new Set();
+function agentModel(target) {
+  if (!target) return null;
+  if (target.provider !== 'gemini') return 'local';
+  return target.models?.length === 1 ? target.models[0] : target.modelSelection ? selectedModel : 'auto';
+}
 let cloudConsentEpoch = -1, guestConsentEpoch=-1;
 let thinkingScope='', thinkingChoice=new Map();
 function validJob(job) {
@@ -325,6 +331,7 @@ function updateServer(moved = false) {
   }
   advisory();
   controls();
+  agentPanel?.modelChanged();
   document.dispatchEvent(new Event('workspace-route-status'));
 }
 function renderHistory() {
@@ -532,6 +539,7 @@ async function loadAccount(next, restoredDraft='') {
   service?.resetScope();
   session = next;
   selectedModel = next?'auto':GUEST_GEMMA_IDS[0];
+  agentCloudConsent.clear();
   cloudConsentEpoch = -1;
   guestConsentEpoch=-1;
   void service?.refreshCloud();
@@ -931,12 +939,20 @@ async function send(options = {}) {
   if (!text) return;
   const target = chatTarget();
   if (!target) return;
+  const cloudModel =
+    target.provider === 'gemini' && target.modelSelection
+      ? target.models.length === 1
+        ? target.models[0]
+        : selectedModel
+      : undefined;
+  const choice=options.agentResume?'agent':options.branch?'chat':$('workMode').value;
+  const mode=modeFor(choice,text,owner(),supportsThinking(cloudModel||'local',target));
   if (target.provider === 'gemini') {
     if (attachments.length) {
       notify('Облачный режим не поддерживает вложения.');
       return;
     }
-    if (!target.guest && cloudConsentEpoch !== epoch && !selectedModel.startsWith('or:')) {
+    if (mode !== 'agent' && !target.guest && cloudConsentEpoch !== epoch && !selectedModel.startsWith('or:')) {
       if (
         !window.confirm(
           'Kaggle недоступен. Ваш текст и недавняя история чата будут отправлены выбранному облачному провайдеру (Google, Z.ai или OpenRouter). Не отправляйте конфиденциальные данные. Продолжить в облачном режиме?',
@@ -946,12 +962,6 @@ async function send(options = {}) {
       cloudConsentEpoch = epoch;
     }
   }
-  const cloudModel =
-    target.provider === 'gemini' && target.modelSelection
-      ? target.models.length === 1
-        ? target.models[0]
-        : selectedModel
-      : undefined;
   const guest=target.guest===true;
   if(guest){
     if(!isGuestGemma(cloudModel))return;
@@ -965,12 +975,27 @@ async function send(options = {}) {
   const googleSource=isGoogle?target.googleSource:null;
   const backoff=(isOr||isGoogle)?service?.openrouterBackoff?.(cloudModel,target):null;
   if(backoff){notify(failureText(backoff));advisory();return;}
-  if (isOr && (!target.openrouterSource || !window.confirm('Текст и история передаются OpenRouter и выбранному провайдеру. Источник ключа: '+({personal:'личный',community:'общественный',server:'серверный'}[target.openrouterSource] || 'неизвестный')+'. Владелец ключа может видеть статистику; настройки аккаунта провайдера могут влиять на конфиденциальность. Продолжить?'))) return;
-  if(isGoogle && googleSource && !window.confirm('Google AI Studio · источник ключа: '+keySourceName(googleSource)+'. История передаётся Google; тариф и правила обработки данных зависят от проекта владельца. Не отправляйте конфиденциальную информацию. Продолжить?'))return;
   const advancedGoogle=isGoogle && isAdvancedGoogle(cloudModel);
-  if(advancedGoogle && (!googleSource || !window.confirm('Новая Gemini: доступ и стоимость зависят от проекта Google. Подтвердить использование выбранного ключа для этой модели?')))return;
-  const choice=options.agentResume?'agent':options.branch?'chat':$('workMode').value;
-  const mode=modeFor(choice,text,owner(),supportsThinking(cloudModel||'local',target));
+  if(mode==='agent' && target.provider==='gemini') {
+    if(!owner() || guest) return;
+    if((isOr && !target.openrouterSource) || (advancedGoogle && !googleSource)) {
+      notify('У выбранной модели нет доступного источника ключа.');
+      return;
+    }
+    const model = agentModel(target);
+    const source = isOr ? target.openrouterSource : googleSource;
+    const permission = JSON.stringify([target.base, model, source]);
+    if(!agentCloudConsent.has(permission)) {
+      const label = modelName(model,target) || model;
+      const key = source ? ' Источник ключа: ' + keySourceName(source) + '.' : '';
+      if(!window.confirm('Разрешить агенту использовать ' + label + ' в этой сессии? Цель задачи, включённая память и результаты инструментов, включая фрагменты файлов, будут передаваться облачному провайдеру. Действуют его правила и тарифы.' + key)) return;
+      agentCloudConsent.add(permission);
+    }
+  } else {
+    if (isOr && (!target.openrouterSource || !window.confirm('Текст и история передаются OpenRouter и выбранному провайдеру. Источник ключа: '+({personal:'личный',community:'общественный',server:'серверный'}[target.openrouterSource] || 'неизвестный')+'. Владелец ключа может видеть статистику; настройки аккаунта провайдера могут влиять на конфиденциальность. Продолжить?'))) return;
+    if(isGoogle && googleSource && !window.confirm('Google AI Studio · источник ключа: '+keySourceName(googleSource)+'. История передаётся Google; тариф и правила обработки данных зависят от проекта владельца. Не отправляйте конфиденциальную информацию. Продолжить?'))return;
+    if(advancedGoogle && (!googleSource || !window.confirm('Новая Gemini: доступ и стоимость зависят от проекта Google. Подтвердить использование выбранного ключа для этой модели?')))return;
+  }
   const levels=thinkingModes(cloudModel||'local',target);
   const effort=mode==='think'?($('thinking').value==='off'||$('thinking').value==='auto'?(levels.includes('medium')?'medium':levels.at(-1)):$('thinking').value):levels.includes('off')?'off':levels.includes('minimal')?'minimal':'auto';
   const reasoningEffort = normalizeThinking(target.provider==='gemini'?cloudModel:'local',target,effort);
@@ -981,7 +1006,7 @@ async function send(options = {}) {
     const job=begin('agent');if(!job)return;job.target=target;
     try{
       const panel=await loadAgent();if(!validJob(job))return;
-      await panel.run({job,goal:text,model:cloudModel||'local',target,resume:options.agentResume,approved:options.agentApproved,
+      await panel.run({job,goal:text,model:agentModel(target),target,resume:options.agentResume,approved:options.agentApproved,
         params:{...(routedModel?{cloud_model:routedModel}:{}),reasoning_effort:reasoningEffort,...(isOr?{openrouter_consent:true,openrouter_source:target.openrouterSource}:{}),...(isGoogle&&googleSource?{google_consent:true,google_source:googleSource,google_advanced_consent:advancedGoogle}:{})},
         async prepareChat(id,row){if(!validJob(job))throw Error('Сессия изменилась.');
           const c=current()||{...makeChat(),id};if(!chats.includes(c))chats.unshift(c);active=c.id;archive=false;
@@ -1356,12 +1381,21 @@ async function start() {
 async function loadAgent(){
  if(!agentPromise)agentPromise=import('./src/agent/panel.js').then(({createPanel})=>agentPanel=createPanel({
    db:()=>db,service:()=>service,owner,life:()=>accountLife.signal,epoch:()=>epoch,chat:current,chatId:()=>active||newId(),open:selectChat,
-   mode:()=>$('workMode').value,scroll:()=>requestAnimationFrame(()=>$('agentPanel').scrollIntoView({block:'nearest'})),
+   model:()=>agentModel(chatTarget()), modelLabel:id=>modelName(id,routeTarget())||id,
+   explore:()=>$('composerModel').click(), mode:()=>$('workMode').value,scroll:()=>requestAnimationFrame(()=>$('agentPanel').scrollIntoView({block:'nearest'})),
    resume:(r,approved)=>send({agentResume:r,agentApproved:approved}),
    async completed(r,job){const c=current(),m=c?.messages.find(m=>m.meta==='Axion Agent · '+r.id);if(m&&validJob(job)){m.content=r.state.summary+'\n\n'+r.state.outputs.join(' · ');await save(c,job);if(validJob(job))renderMessages(false);}}
  })).catch(e=>{agentPromise=null;throw e;});
  return agentPromise;
 }
+$('prefs').addEventListener('workspace-settings', async (event) => {
+  if (event.detail !== 'agent') return;
+  const mine = epoch;
+  try {
+    const { showAgentSettings } = await import('./src/agent/preferences.js');
+    if (mine === epoch) showAgentSettings(owner);
+  } catch (error) { errorNotice(error); }
+});
 $('manageAgent').onclick=async()=>{if(!owner())return showSignup();$('prefs').close();try{await (await loadAgent()).manage();}catch(e){errorNotice(e);}};
 $('workMode').onchange=controls;
 $('agentFiles').onchange=async()=>{const mine=epoch,selected=[...$('agentFiles').files];$('agentFiles').value='';const p=await loadAgent();if(mine===epoch&&owner())p.stage(selected);};
@@ -1385,6 +1419,7 @@ workspace = mountWorkspace({
     if(owner()&&!canSelect(id,routeTarget()))return false;
     if(!owner()&&!isGuestGemma(id))return false;
     selectedModel = id;
+    agentPanel?.modelChanged();
     advisory();
     controls();
     return true;

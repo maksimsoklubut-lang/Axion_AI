@@ -115,11 +115,8 @@
   max-width: var(--agent-width);
   box-sizing: border-box;
   margin: 6px auto 16px;
-  padding: 15px 19px;
-  border: 1px solid var(--border);
-  border-inline-start: 3px solid var(--accent);
-  border-radius: 9px;
-  background: var(--surface);
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
 #agentPanel[hidden] {
@@ -133,7 +130,7 @@
   flex-wrap: wrap;
 }
 .agent-head {
-  justify-content: space-between;
+  gap: 12px;
 }
 .agent-status,
 .agent-log,
@@ -166,7 +163,6 @@
   overflow-wrap: anywhere;
   font-size: 12px;
 }
-#agentBudget,
 #agentManage {
   width: min(450px, calc(100vw - 24px));
   max-height: 85dvh;
@@ -213,7 +209,7 @@
   align-items: center;
   justify-content: space-between;
 }
-#layout ~ #prefs #categories [data-section='advanced'] {
+#layout ~ #prefs #categories :is([data-section='agent'], [data-section='advanced']) {
   display: block;
 }
 #layout #sidebar .brand {
@@ -240,4 +236,62 @@
   #layout #attach {
     min-height: 40px;
   }
+}
+
+.agent-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.agent-actions {
+  margin-top: 8px;
+}
+.agent-step {
+  margin: 8px 0 4px;
+}
+.agent-inspect {
+  color: var(--muted);
+  font-size: 13px;
+}
+#agentPanel .ws-button {
+  min-height: 40px;
+  max-width: 100%;
+}
+#agentPanel .agent-continue {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+}
+#agentOptions {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+#agentOptions .agent-primary {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  justify-self: start;
+  min-height: 40px;
+}
+#agentCustom:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
+}
+#agentCustom[hidden] {
+  display: none;
+}
+#agentPolicyHint,
+#agentDefaultsHint {
+  color: var(--muted);
+  font-size: 13px;
+}
+#agentSettingsMessage:empty {
+  display: none;
+}
+#prefs [data-pane='agent'] #manageAgent {
+  margin-top: 14px;
 }

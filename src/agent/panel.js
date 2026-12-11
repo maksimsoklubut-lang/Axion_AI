@@ -1,8 +1,9 @@
 import { inTaskQueue, localExecutor } from './queue.js';
 import { $, el, notify, download } from '../ui.js';
-import { action, field } from '../workspace/components.js';
-import { initial, budget, execute, resumable } from './runtime.js';
+import { action } from '../workspace/components.js';
+import { initial, execute, resumable } from './runtime.js';
 import { bytesOf, registry, fileName } from './tools.js';
+import { taskOptions, readDefaults } from './preferences.js';
 import { TaskStore } from './store.js';
 import { createProvider } from './provider.js';
 const labels = {
@@ -17,6 +18,38 @@ const labels = {
   cancelled: 'Отменено',
 };
 const terminal = (s) => ['completed', 'failed', 'cancelled'].includes(s.status);
+const actions = {
+  'project.list': 'Посмотреть файлы проекта',
+  'project.create': 'Сохранить проект',
+  'project.note': 'Записать заметку',
+  'file.read': 'Прочитать файл',
+  'file.write': 'Записать файл',
+  'file.replace': 'Изменить файл',
+  'file.search': 'Найти текст',
+  'data.inspect': 'Проверить данные',
+  'archive.zip': 'Создать архив',
+  'web.search': 'Найти в Wikipedia',
+  'web.read': 'Прочитать статью Wikipedia',
+  'github.read': 'Прочитать на GitHub',
+};
+function actionLabel(call, repo) {
+  const a = call.args;
+  const target =
+    call.tool === 'github.read'
+      ? [repo, a.path].filter(Boolean).join('/')
+      : a.path || a.title || a.query || a.name;
+  return (actions[call.tool] || call.tool) + (target ? ' · ' + target : '');
+}
+function fileButton(name, file) {
+  return action(name + ' · ' + file.size + ' Б', 'download', () =>
+    download(
+      new Blob([bytesOf(file)], {
+        type: name.endsWith('.zip') ? 'application/zip' : 'application/octet-stream',
+      }),
+      name,
+    ),
+  );
+}
 export function createPanel(api) {
   let row = null,
     scope = '',
@@ -24,8 +57,7 @@ export function createPanel(api) {
     currentJob = null,
     staged = [],
     retryTimer;
-  const host = $('agentPanel'),
-    dialog = $('agentBudget');
+  const host = $('agentPanel');
   const store = () => new TaskStore(api.db(), api.owner(), api.life());
   function reset() {
     scope = '';
@@ -100,6 +132,10 @@ export function createPanel(api) {
   }
   function paint() {
     clearTimeout(retryTimer);
+    const detailsOpen = host.dataset.task === row?.id && host.querySelector('.agent-log')?.open;
+    const wasFocused = host.contains(document.activeElement)
+      ? document.activeElement.getAttribute('aria-label')
+      : null;
     host.replaceChildren();
     host.hidden = !row;
     if (!row) return;
@@ -107,6 +143,12 @@ export function createPanel(api) {
       here = Boolean(currentJob),
       idle = !here && !terminal(s),
       occupied = idle && s.until > Date.now();
+    const chosen = api.model();
+    host.dataset.task = row.id;
+    host.dataset.model = chosen || '';
+    const details = el('details', 'agent-log');
+    details.open = Boolean(detailsOpen);
+    details.append(el('summary', '', 'Подробнее о задаче'));
     const status = el(
       'span',
       'agent-status',
@@ -129,7 +171,14 @@ export function createPanel(api) {
       if (s.pending?.step === i + 1) li.setAttribute('aria-current', 'step');
       plan.append(li);
     });
-    host.append(plan);
+    if (s.plan.length) details.append(plan);
+    if (
+      !terminal(s) &&
+      s.status !== 'waiting_for_approval' &&
+      s.pending?.step &&
+      s.plan[s.pending.step - 1]
+    )
+      host.append(el('p', 'agent-step', s.plan[s.pending.step - 1]));
     if (s.issue) host.append(el('p', 'agent-error', s.issue));
     if (
       s.status === 'completed' &&
@@ -144,10 +193,13 @@ export function createPanel(api) {
 
     if (s.status === 'waiting_for_approval' && s.pending) {
       const p = s.pending;
-      host.append(
-        el('p', '', 'Подтвердите действие ' + p.tool),
+      host.append(el('p', 'agent-step', actionLabel(p, s.permissions.repo)));
+      const inspect = el('details', 'agent-inspect');
+      inspect.append(
+        el('summary', '', 'Параметры действия'),
         el('pre', 'agent-args', JSON.stringify(p.args, null, 2)),
       );
+      host.append(inspect);
     }
     const buttons = el('div', 'agent-actions');
     if (here)
@@ -161,8 +213,17 @@ export function createPanel(api) {
         'arrow',
         () => api.resume(row, s.status === 'waiting_for_approval'),
       );
-      b.disabled = occupied;
+      b.disabled = occupied || !chosen;
+      b.classList.add('agent-continue');
       buttons.append(b);
+      const picker = action(
+        chosen ? api.modelLabel(chosen) : 'Выбрать модель',
+        'down',
+        api.explore,
+      );
+      picker.title = 'Сменить модель для продолжения';
+      picker.setAttribute('aria-label', picker.title);
+      buttons.append(picker);
       const cancel = action('Отменить задачу', 'x', async () => {
         const mine = row,
           epoch = api.epoch();
@@ -186,17 +247,9 @@ export function createPanel(api) {
         );
       }
     }
+    const outputs = el('div', 'agent-files');
     for (const [name, file] of Object.entries(s.files))
-      buttons.append(
-        action(name + ' · ' + file.size + ' Б', 'download', () =>
-          download(
-            new Blob([bytesOf(file)], {
-              type: name.endsWith('.zip') ? 'application/zip' : 'application/octet-stream',
-            }),
-            name,
-          ),
-        ),
-      );
+      (s.outputs.includes(name) ? outputs : details).append(fileButton(name, file));
     if (
       s.status === 'completed' &&
       s.permissions.repo &&
@@ -225,10 +278,11 @@ export function createPanel(api) {
       });
       buttons.append(publish);
     }
-    host.append(buttons);
-    const details = el('details', 'agent-log');
+    if (buttons.childElementCount) host.append(buttons);
+    if (outputs.childElementCount) host.append(outputs);
+    for (const h of s.modelHistory || [])
+      details.append(el('p', '', api.modelLabel(h.from) + ' → ' + api.modelLabel(h.to)));
     details.append(
-      el('summary', '', 'Журнал · ' + s.log.length + ' действий'),
       el(
         'p',
         '',
@@ -247,7 +301,7 @@ export function createPanel(api) {
     for (const e of s.log) {
       const line = el('details');
       line.append(
-        el('summary', '', (e.ok ? 'Выполнено' : 'Ошибка') + ' · ' + e.tool),
+        el('summary', '', (e.ok ? 'Выполнено' : 'Ошибка') + ' · ' + (actions[e.tool] || e.tool)),
         el('pre', 'agent-args', JSON.stringify(e.result, null, 2)),
       );
       details.append(line);
@@ -264,41 +318,10 @@ export function createPanel(api) {
       } catch {}
     }
     host.append(details);
-  }
-  function readLimits() {
-    return budget($('agentProfile').value, $('agentIterations').value, {
-      requests: $('limitRequests').value,
-      tokens: $('limitTokens').value,
-      timeMs: $('limitTime').value ? Number($('limitTime').value) * 1000 : undefined,
-    });
-  }
-  function consent() {
-    const profile = $('agentProfile'),
-      count = $('agentIterations'),
-      summary = $('agentLimits');
-    const refresh = () => {
-      count.disabled = profile.value !== 'custom';
-      $('agentCustom').hidden = count.disabled;
-      try {
-        const l = readLimits();
-        summary.textContent =
-          l.requests +
-          ' запросов · до ' +
-          l.tokens +
-          ' бюджетных токенов · ' +
-          Math.round(l.timeMs / 60000) +
-          ' мин';
-      } catch {
-        summary.textContent = 'Выберите допустимый лимит.';
-      }
-    };
-    profile.onchange = count.oninput = $('agentCustom').oninput = refresh;
-    refresh();
-    dialog.returnValue = '';
-    dialog.showModal();
-    return new Promise((ok) =>
-      dialog.addEventListener('close', () => ok(dialog.returnValue === 'start'), { once: true }),
-    );
+    if (wasFocused)
+      Array.from(host.querySelectorAll('button:not(:disabled)'))
+        .find((b) => b.getAttribute('aria-label') === wasFocused)
+        ?.focus({ preventScroll: true });
   }
   async function run({ job, goal, model, params, target, resume, approved, prepareChat }) {
     const st = store(),
@@ -316,24 +339,12 @@ export function createPanel(api) {
         row = fresh;
         if (fresh.rev !== resume.rev)
           throw Error('Задача обновлена. Проверьте её текущий шаг перед продолжением.');
-        if (fresh.state.model !== model)
-          throw Error('Выберите исходную модель задачи: ' + fresh.state.model + '.');
       } else {
-        if (!(await consent()) || !alive()) return;
         if (staged.length && api.mode() !== 'agent')
           throw Error('Для исходных файлов выберите режим Agent.');
-        const limits = readLimits();
-        const repo = $('agentRepo').value.trim();
-        if (repo && !/^[a-z\d][a-z\d-]{0,38}\/[a-z\d][\w.-]{0,99}$/i.test(repo))
-          throw Error('Введите публичный репозиторий в формате owner/repo.');
-        const previous = $('agentReuse').checked && row ? row.state : null;
-        const state = initial(
-          goal,
-          limits,
-          { research: $('agentResearch').checked, repo, memory: $('agentMemoryUse').checked },
-          model,
-          previous,
-        );
+        const { limits, permissions, reuse } = taskOptions(readDefaults(api.owner()));
+        const previous = reuse && row && row.chat_id === api.chat()?.id ? row.state : null;
+        const state = initial(goal, limits, permissions, model, previous);
         for (const f of staged) {
           const content = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer());
           await registry.get('file.write').handler(state, { path: f.name, text: content });
@@ -360,6 +371,7 @@ export function createPanel(api) {
         execute({
           runTool: executor.run,
           row: mine,
+          model,
           store: st,
           provider: createProvider(
             api.service(),
@@ -442,5 +454,9 @@ export function createPanel(api) {
       if (mine === api.epoch()) list.append(el('p', '', e.message));
     }
   }
-  return { reset, restore, stage, run, manage };
+  function modelChanged() {
+    if (row && !currentJob && !terminal(row.state) && host.dataset.model !== (api.model() || ''))
+      paint();
+  }
+  return { reset, restore, stage, run, manage, modelChanged };
 }
