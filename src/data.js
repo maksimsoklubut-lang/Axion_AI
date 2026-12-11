@@ -80,6 +80,8 @@ export function importedChats(raw) {
       const msg = { role: m.role, content: m.content };
       for (const key of ['reason', 'meta']) if (typeof m[key] === 'string') msg[key] = m[key];
       if (m.incomplete) msg.incomplete = true;
+      if(m.incomplete&&m.continued===true)msg.continued=true;
+      if(typeof m.failure==='string')msg.failure=m.failure.slice(0,800);
       for (const key of ['attachments', 'artifacts'])
         if (Array.isArray(m[key]))
           msg[key] = m[key]
@@ -182,8 +184,8 @@ export async function persistChat(db, owner, chat, signal) {
 }
 export function requestMessages(messages, target) {
   const result = [];
-  for (const m of messages.slice(-79)) {
-    if (m.role === 'assistant' && (!m.content || m.incomplete)) continue;
+  for (const m of messages.slice(target?.guest?-39:-79)) {
+    if (m.role === 'assistant' && (!m.content || (m.incomplete && m.continued!==true))) continue;
     if (result.at(-1)?.role === m.role) {
       if (m.role === 'user') result.pop();
       else continue;

@@ -41,6 +41,33 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 function env(name: string) { return Deno.env.get(name) || ''; }
+// Axion caps, not claims about provider capabilities. Configured budgets may lower them.
+function chatCap(model: string) {
+  const ceiling=model.startsWith('glm-')?8192:model.startsWith('gemma-')?8192:16384;
+  const name=model.startsWith('glm-')?'AXION_ZAI_MAX_OUTPUT_TOKENS':'AXION_GOOGLE_MAX_OUTPUT_TOKENS';
+  const n=Number(env(name));
+  return Number.isInteger(n)&&n>=64?Math.min(n,ceiling):ceiling;
+}
+function providerCode(value: unknown) {
+  const s=typeof value==='number'||typeof value==='string'?String(value):'';
+  return /^\d{3,5}$/.test(s)?s:null;
+}
+function upstreamStatus(value: unknown, fallback=502) {
+  const n=Number(value);
+  return [400,401,402,403,404,408,413,422,429,500,502,503,504].includes(n)?n:fallback;
+}
+function responseStatus(status: number) {
+  return [400,401,402,403,404,408,413,422,429,503,504].includes(status)?status:502;
+}
+function finishCode(value: unknown) {
+  return typeof value==='string'&&['STOP','MAX_TOKENS','SAFETY','RECITATION','BLOCKLIST','PROHIBITED_CONTENT','SPII','OTHER','MALFORMED_FUNCTION_CALL','UNEXPECTED_TOOL_CALL','stop','length','content_filter','tool_calls','error'].includes(value)?value:'unknown';
+}
+function finishFailure(finish: string) {
+  if(['MAX_TOKENS','length'].includes(finish))return 'output_limit';
+  if(['SAFETY','RECITATION','BLOCKLIST','PROHIBITED_CONTENT','SPII','content_filter'].includes(finish))return 'content_filtered';
+  return 'empty_answer';
+}
+
 async function boundedBody(req: Request) {
   const reader = req.body?.getReader();
   if (!reader) throw Error('body');
@@ -187,7 +214,8 @@ async function boundedError(response: Response) {
       if(n>32768)return null;
       raw+=decoder.decode(value,{stream:true});
     }
-    return JSON.parse(raw+decoder.decode())?.error || null;
+    const body=JSON.parse(raw+decoder.decode());
+    return body?.error || (body&&typeof body==='object'?{code:body.code}:null);
   } catch {return null;} finally {await reader.cancel().catch(()=>{});}
 }
 async function takeKey(base: string, admin: string, owner: string, source: KeySource,provider: KeyProvider='openrouter',advanced=false) {
@@ -297,7 +325,7 @@ async function freeCatalog(): Promise<OrModel[]> {
     const context = Math.floor(Number(m.context_length));
     if (!Number.isFinite(context) || context<1024) continue;
     const completion = Math.floor(Number(m.top_provider?.max_completion_tokens));
-    const max = Math.min(131072, context, completion>0 ? completion : 4096);
+    const max = Math.min(16384, context, completion>0 ? completion : 4096);
     result.push({id:'or:'+m.id,name:String(m.name || m.id).slice(0,120),max_tokens:max,context,
       native_tools:Array.isArray(m.supported_parameters)&&['tools','tool_choice'].every(k=>m.supported_parameters.includes(k)),reasoning:orReasoningModes(m).length>1,thinking_modes:orReasoningModes(m)});
   }
@@ -306,6 +334,7 @@ async function freeCatalog(): Promise<OrModel[]> {
 }
 
 Deno.serve(async (req) => {
+  const requestStarted=Date.now();
   if (req.headers.get('Origin') !== origin) return json({ error: 'origin' }, 403);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   if (!['GET', 'POST'].includes(req.method)) return json({ error: 'method' }, 405);
@@ -355,7 +384,7 @@ Deno.serve(async (req) => {
       } catch {googleSources=['server'];}
       let advancedReady=false;
       try {advancedReady=(!googleEnabled() || googleManaged) && await advancedAllowed(base,admin,user.id,googleSources[0]||null);} catch {}
-      return json({available:true,google_advanced:advancedReady,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>(!m.startsWith('glm-')||zaiEnabled) && (!advancedGoogleModels.has(m)||advancedReady)),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:13,agent_native:[...googleNativeModels(),...catalog.filter(m=>m.native_tools).map(m=>m.id)],google_thinking_levels:GOOGLE_LEVELS});
+      return json({available:true,google_advanced:advancedReady,google_source:googleSources[0]||null,google_sources:googleSources,google_managed:googleManaged,model:'gemini-3.5-flash-lite',models:[...Object.keys(models).filter(m=>(!m.startsWith('glm-')||zaiEnabled) && (!advancedGoogleModels.has(m)||advancedReady)),...catalog.map(m=>m.id)],openrouter_models:catalog,openrouter_source:sources[0] || null,openrouter_sources:sources,router_version:14,output_caps:Object.fromEntries(Object.keys(models).map(id=>[id,chatCap(id)])),request_deadline_ms:135000,agent_native:[...googleNativeModels(),...catalog.filter(m=>m.native_tools).map(m=>m.id)],google_thinking_levels:GOOGLE_LEVELS});
     }
     let payload;
     try { payload = await boundedBody(req); } catch { return json({ error: 'invalid_body' }, 400); }
@@ -381,7 +410,7 @@ Deno.serve(async (req) => {
       if (excludedOpenRouterModel(payload.cloud_model)) return json({error:'invalid_model'},400);
       orModel=(await freeCatalog()).find(m=>m.id===payload.cloud_model);
       if (!orModel) return json({error:'invalid_model'},400);
-      if (estimate+64>=orModel.context) return json({error:'model_context_limit'},400);
+      if (estimate+128>orModel.context) return json({error:'model_context_limit'},400);
       const source=await availableSource(base,admin,user.id);
       if (!source || source!==payload.openrouter_source) return json({error:'key_source_changed'},409);
       orSource=source;
@@ -433,12 +462,28 @@ Deno.serve(async (req) => {
     const orConfig=isOr?orThinking(orModel!.thinking_modes,requestedThinking):null;
     const glmOn=payload.cloud_model==='glm-4.7-flash-thinking'||['on','light','low','medium','high','xhigh'].includes(requestedThinking);
     const thinkingMode=isGoogle?(googleConfig?.thinkingLevel.toLowerCase()||'auto'):isOr?(orConfig?.effort==='none'?'off':orConfig?.effort||('enabled' in (orConfig||{})?'on':'auto')):isZai?(glmOn?'on':'off'):'auto';
-    const cap = isOr ? Math.min(orModel!.max_tokens,orModel!.context-estimate) : isZai ? 131072 : 4096;
-    const max = Math.min(cap, Math.max(64, Number(payload.max_new_tokens) || cap));
+    const cap = isOr ? Math.min(orModel!.max_tokens,orModel!.context-estimate-64) : chatCap(model);
+    const requestedMax=Number(payload.max_new_tokens);
+    const max=Math.min(cap,Math.max(64,Number.isFinite(requestedMax)&&requestedMax>0?Math.floor(requestedMax):cap));
     const contents = input.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const start = Date.now();
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), isOr ? 120000 : isZai ? 135000 : 95000);
+    const provider=isOr?'openrouter':isZai?'zai':'google';
+    const traceId=crypto.randomUUID();
+    let timedOut=false;
+    const timer=setTimeout(()=>{timedOut=true;abort.abort();},Math.max(1,135000-(Date.now()-requestStarted)));
+    const report=(info: Record<string,unknown>)=>{
+      // No prompt, user identifier, provider body, bearer token or key in diagnostics.
+      console.warn(JSON.stringify({event:'axion_generation_failure',trace_id:traceId,provider,model,elapsed_ms:Date.now()-requestStarted,error:info.error,upstream_status:info.upstream_status,provider_code:info.provider_code,finish_reason:info.finish_reason}));
+      return {...info,provider,model,trace_id:traceId};
+    };
+    const upstreamFailure=(status:number,error:any,headers:Headers|null)=>{
+      const normalized=upstreamStatus(status);
+      const info=isOr?orFailure(normalized,error,headers,orSource):isGoogle?googleFailure(normalized,error,headers,googleSource):{
+        error:'zai_error',upstream_status:normalized,kind:normalized===429?'rate_unknown':normalized===401||normalized===403?'access':normalized===402?'budget':'unavailable',retry_at:retryInfo(headers),key_source:'server'
+      };
+      return {...info,provider_code:providerCode(error?.code)};
+    };
     req.signal.addEventListener('abort', () => abort.abort(), { once: true });
     let upstream: Response;
     try {
@@ -468,37 +513,38 @@ Deno.serve(async (req) => {
         }),
         signal: abort.signal,
       });
-    } catch { clearTimeout(timer); return json({error:'upstream_unavailable'},502); }
-    if (!upstream.ok || !upstream.body) {
-      if (isOr || isGoogle) {
-        try {
-          const error=await boundedError(upstream);
-          const info=isOr?orFailure(upstream.status,error,upstream.headers,orSource):googleFailure(upstream.status,error,upstream.headers,googleSource);
-          const status=[401,402,403,429,503].includes(upstream.status) ? upstream.status : 502;
-          return json(info,status);
-        } finally {clearTimeout(timer);}
-      }
-      clearTimeout(timer); await upstream.body?.cancel().catch(() => {});
-      return json({ error: isZai ? 'zai_error' : 'gemini_error' }, upstream.status === 429 || upstream.status === 402 ? upstream.status : 502);
+    } catch {
+      clearTimeout(timer);
+      return json(report({error:timedOut?'upstream_timeout':'upstream_unavailable'}),timedOut?504:502);
+    }
+    if (!upstream.ok || !upstream.body || !upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
+      try {
+        const error=await boundedError(upstream);
+        if(timedOut)return json(report({error:'upstream_timeout'}),504);
+        if(upstream.ok&&!error)return json(report({error:'upstream_protocol',upstream_status:upstream.status}),502);
+        const info=upstreamFailure(upstream.ok?upstreamStatus(error?.code):upstream.status,error,upstream.headers);
+        return json(report(info),responseStatus(info.upstream_status));
+      } finally {clearTimeout(timer);}
     }
     const reader = upstream.body.getReader(), enc = new TextEncoder(), dec = new TextDecoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         let content = '', reason = '', remainder = '', finish = '', tokens: number | undefined, inputTokens: number | undefined, thoughtTokens: number | undefined;
-        let streamFailure: ReturnType<typeof orFailure> | ReturnType<typeof googleFailure> | null = null;
+        let streamFailure: Record<string,unknown> | null = null;
         let callName='', callArgs='', nativeDecisions=0;
         const emit = (event: unknown) => controller.enqueue(enc.encode(JSON.stringify(event) + '\n'));
         function parse(block: string) {
           const data = block.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n');
           if (!data || data === '[DONE]') return;
           const e = JSON.parse(data);
-          if (e.error) {
-            if (isOr || isGoogle) {
-              const code=Number(e.error.code);
-              const status=[401,402,403,429,503].includes(code)?code:502;
-              streamFailure=isOr?orFailure(status,e.error,upstream.headers,orSource):googleFailure(status,e.error,upstream.headers,googleSource);
-            }
+          if (e.error || (!e.choices&&!e.candidates&&isZai&&e.code)) {
+            const error=e.error||e;
+            streamFailure=upstreamFailure(upstreamStatus(error.code),error,upstream.headers);
             throw Error('upstream');
+          }
+          if(isGoogle&&e.promptFeedback?.blockReason) {
+            streamFailure={error:'content_filtered'};
+            throw Error('filtered');
           }
           if (isZai || isOr) {
             const c = e.choices?.[0], d = c?.delta;
@@ -518,7 +564,7 @@ Deno.serve(async (req) => {
               if (content.length > 8000000) throw Error('size');
               emit({ type: 'delta', content: d.content });
             }
-            if (c?.finish_reason) finish = c.finish_reason;
+            if (c?.finish_reason) finish = finishCode(c.finish_reason);
             if (Number.isFinite(e.usage?.completion_tokens)) tokens = e.usage.completion_tokens;
             if (Number.isFinite(e.usage?.prompt_tokens)) inputTokens=e.usage.prompt_tokens;
             if (Number.isFinite(e.usage?.completion_tokens_details?.reasoning_tokens)) thoughtTokens=e.usage.completion_tokens_details.reasoning_tokens;
@@ -540,13 +586,15 @@ Deno.serve(async (req) => {
             if (content.length > 1000000) throw Error('size');
             emit({ type: 'delta', content: part.text });
           }
-          if (c?.finishReason) finish = c.finishReason;
+          if (c?.finishReason) finish = finishCode(c.finishReason);
           if (Number.isFinite(e.usageMetadata?.candidatesTokenCount)) tokens = e.usageMetadata.candidatesTokenCount;
           if (Number.isFinite(e.usageMetadata?.promptTokenCount)) inputTokens=e.usageMetadata.promptTokenCount;
           if (Number.isFinite(e.usageMetadata?.thoughtsTokenCount)) thoughtTokens=e.usageMetadata.thoughtsTokenCount;
         }
+        let heartbeat: ReturnType<typeof setInterval> | undefined;
         try {
-          emit({ type: 'start', model, thinking_mode:thinkingMode, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
+          emit({ type: 'start', model, trace_id:traceId, max_tokens:max, thinking_mode:thinkingMode, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
+          heartbeat=setInterval(()=>{try{emit({type:'heartbeat'});}catch{abort.abort();}},12000);
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -557,13 +605,23 @@ Deno.serve(async (req) => {
             if (remainder.length > 2000000) throw Error('event_size');
           }
           parse(remainder + dec.decode());
+          if(!finish)throw Error('empty_or_interrupted');
+          if(timedOut)throw Error('timeout');
+          const completed=finish===(isZai||isOr?'stop':'STOP')||(native&&isOr&&finish==='tool_calls');
+          if(native&&!completed){streamFailure={error:finishFailure(finish),finish_reason:finish};throw Error('incomplete_agent');}
           if(native&&isOr)content=encodeDecision(callName,JSON.parse(callArgs));
           if(native&&!isOr&&nativeDecisions!==1)throw Error('missing_agent_call');
-          if (!content || !finish) throw Error('empty_or_interrupted');
-          emit({ type: 'done', content, reason, tokens, input_tokens:inputTokens, reasoning_tokens:thoughtTokens, thinking_mode:thinkingMode, total_s: (Date.now() - start) / 1000, hit_limit: finish !== (isZai || isOr ? 'stop' : 'STOP'), artifacts: [], model, ...(isOr ? {key_source:orSource} : isGoogle ? {key_source:googleSource} : {}) });
+          if(!content){streamFailure={error:finishFailure(finish),finish_reason:finish};throw Error('empty_answer');}
+          const terminal={type:'done',content,reason,tokens,input_tokens:inputTokens,reasoning_tokens:thoughtTokens,thinking_mode:thinkingMode,total_s:(Date.now()-start)/1000,hit_limit:!completed,finish_reason:finish,trace_id:traceId,artifacts:[],model,...(isOr?{key_source:orSource}:isGoogle?{key_source:googleSource}:{})};
+          if(!completed)report({error:finishFailure(finish),finish_reason:finish});
+          emit(terminal);
           controller.close();
-        } catch { try { emit({ type: 'error', ...(streamFailure || {}) }); controller.close(); } catch { /* disconnected */ } }
-        finally { clearTimeout(timer); await reader.cancel().catch(() => {}); }
+        } catch (err) {
+          const tag=err instanceof Error?err.message:'';
+          const error=timedOut?'stream_timeout':tag==='size'||tag==='event_size'?'stream_size':tag==='empty_or_interrupted'?'stream_interrupted':err instanceof SyntaxError?'stream_protocol':native?'agent_incomplete':'stream_interrupted';
+          try {emit({type:'error',...report(streamFailure||{error,finish_reason:finish||undefined})});controller.close();}catch{/* disconnected */}
+        }
+        finally {if(heartbeat!==undefined)clearInterval(heartbeat);clearTimeout(timer);await reader.cancel().catch(()=>{});}
       },
       async cancel() { clearTimeout(timer); abort.abort(); await reader.cancel().catch(() => {}); }
     });

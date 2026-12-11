@@ -113,3 +113,11 @@ test('removed NVIDIA direct routes cannot be selected even with stale catalog',(
  assert.equal(canSelect(id,route),false);
  assert.equal(explorerModels(route).some(m=>m.id===id),false);
 });
+
+test('new router advertises bounded generation budgets',()=>{
+ const target={provider:'gemini',outputCaps:{'gemini-3.5-flash-lite':16384,'gemma-4-31b-it':8192,'glm-4.7-flash':8192},max_tokens:4096};
+ assert.equal(outputCap('gemini-3.5-flash-lite',target),16384);
+ assert.equal(outputCap('glm-4.7-flash',target),8192);
+ assert.equal(outputCap('gemma-4-31b-it',target),8192);
+ assert.equal(outputCap('auto',target),8192);
+});

@@ -113,7 +113,7 @@ export function cloudRequestModel(id, target, effort) {
     ? 'glm-4.7-flash-thinking' : id;
 }
 export function outputCap(id, target) {
-  return id === 'glm-4.7-flash' ? 131072 : target?.openrouterModels?.find(m=>m.id===id)?.max_tokens || target?.max_tokens || 131072;
+  return target?.outputCaps?.[id] || (id==='auto'&&target?.outputCaps?Math.min(...Object.values(target.outputCaps),target.outputCaps['gemini-3.5-flash-lite']||4096):null) || (id === 'glm-4.7-flash' ? 131072 : target?.openrouterModels?.find(m=>m.id===id)?.max_tokens || target?.max_tokens || 131072);
 }
 export function canSelect(id, route) {
   if(typeof id==='string'&&id.startsWith('nv:'))return false;

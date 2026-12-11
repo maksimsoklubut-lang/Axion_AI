@@ -4,7 +4,7 @@ import { authModes,validPassword,authMessage,callbackURL } from './src/email-aut
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
 import { mountWorkspace } from './src/workspace/workspace.js?v=agent-6';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=5';
-import { isGuestGemma,GUEST_GEMMA_IDS,canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=router-clean-1';
+import { isGuestGemma,GUEST_GEMMA_IDS,canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=stability-6-1';
 import { recordUsage } from './src/workspace/telemetry.js';
 import { $, el, icon, button, copy, download, notify, sizeLabel, closeDialog } from './src/ui.js';
 import {
@@ -22,9 +22,9 @@ import {
   requestMessages,
   safeLink,
   sameTarget,
-} from './src/data.js';
-import { Backend } from './src/service.js?v=agent-6';
-import { messageNode, clearPreview } from './src/messages.js';
+} from './src/data.js?v=stability-6-1';
+import { Backend } from './src/service.js?v=stability-6-1';
+import { messageNode, clearPreview } from './src/messages.js?v=stability-6-1';
 import {
   installShell,
   fitPrompt,
@@ -762,6 +762,13 @@ async function messageAction(kind, m) {
     notify('Для генерации нужны вход и доступный сервер.');
     return;
   }
+  if(kind==='continue'){
+    if(m.role!=='assistant'||!m.incomplete||!m.content?.trim()||m.meta?.startsWith('Axion Agent · '))return;
+    const branch=makeChat('Продолжение · '+c.title,structuredClone(c.messages.slice(0,i+1)));
+    branch.messages.at(-1).continued=true;
+    await send({branch,text:'Продолжи предыдущий незавершённый ответ с места остановки. Не повторяй уже написанное; заверши исходную задачу.',attachments:[]});
+    return;
+  }
   const index =
     kind === 'edit' ? i : c.messages.slice(0, i).findLastIndex((msg) => msg.role === 'user');
   if (index < 0) return;
@@ -1013,7 +1020,7 @@ async function send(options = {}) {
   const signal = job.controller.signal;
   let m;
   try {
-    const [{ generate }] = await Promise.all([import('./src/generation.js?v=router-clean-1'), save(c, job)]);
+    const [{ generate }] = await Promise.all([import('./src/generation.js?v=stability-6-1'), save(c, job)]);
     if (!validJob(job)) return;
     signal.throwIfAborted();
     const payload = {
@@ -1045,6 +1052,7 @@ async function send(options = {}) {
     c.messages.push(m);
     requested = true;
     await generate({ service, target, payload, message: m, signal, host: $('messages') });
+    if(m.incomplete)outcome='incomplete';
   } catch (e) {
     outcome = signal.aborted ? 'cancelled' : 'error';
     if (validJob(job)) {

@@ -1,3 +1,4 @@
+import {cloudFailureText} from '../cloud-stability.js?v=1';
 import { readEvents } from '../service.js';
 import { thinkingModes, outputCap } from '../workspace/registry.js';
 import { catalog, context } from './runtime.js';
@@ -58,13 +59,14 @@ export function createProvider(service, target, params, model) {
         response,
         (e) => {
           if (e.type === 'error')
-            throw Error('Провайдер прервал шаг. Проверьте лимиты и подключение.');
+            throw Error(cloudFailureText(e)||'Провайдер прервал шаг. Проверьте лимиты и подключение.');
           if (e.type === 'start' && typeof e.model === 'string') actual = e.model;
           if (e.type === 'delta' && typeof e.content === 'string') text += e.content;
           if ((e.type === 'done' || e.type === 'snapshot') && typeof e.content === 'string')
             text = e.content;
           if (text.length > 90000) throw Error('Слишком большой ответ планировщика.');
           if (e.type === 'done') {
+            if(e.hit_limit)throw Error('Шаг планировщика не завершён.');
             done = true;
             actual = e.model || actual;
             if (Number.isFinite(e.tokens))
