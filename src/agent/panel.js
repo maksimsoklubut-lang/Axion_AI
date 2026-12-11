@@ -73,14 +73,18 @@ export function createPanel(api) {
     const key = api.owner() + '|' + (chat?.id || '');
     if (scope === key) return;
     scope = key;
-    const n = ++seq;
+    ++seq;
     row = null;
     paint();
     const marker = chat?.messages?.filter((m) => m.meta?.startsWith('Axion Agent · ')).at(-1);
     if (!api.owner() || !marker) return;
+    return loadTask(marker.meta.slice('Axion Agent · '.length), chat.id);
+  }
+  async function loadTask(id, chatId) {
+    const n = ++seq;
     try {
-      const loaded = await store().get(marker.meta.slice('Axion Agent · '.length));
-      if (n === seq) {
+      const loaded = await store().get(id);
+      if (n === seq && loaded.chat_id === chatId && api.chat()?.id === chatId) {
         row = loaded;
         paint();
       }
@@ -89,10 +93,7 @@ export function createPanel(api) {
         host.hidden = false;
         host.replaceChildren(
           el('p', '', e.message),
-          action('Повторить', 'retry', () => {
-            scope = '';
-            restore(chat);
-          }),
+          action('Повторить', 'retry', () => loadTask(id, chatId)),
         );
       }
     }
@@ -130,6 +131,16 @@ export function createPanel(api) {
     });
     host.append(plan);
     if (s.issue) host.append(el('p', 'agent-error', s.issue));
+    if (
+      s.status === 'completed' &&
+      s.summary &&
+      !api
+        .chat()
+        ?.messages?.some(
+          (m) => m.meta === 'Axion Agent · ' + row.id && m.content?.startsWith(s.summary),
+        )
+    )
+      host.append(el('p', '', s.summary));
 
     if (s.status === 'waiting_for_approval' && s.pending) {
       const p = s.pending;
@@ -167,14 +178,13 @@ export function createPanel(api) {
       });
       cancel.disabled = occupied;
       buttons.append(cancel);
-      if (occupied)
+      if (occupied) {
+        const selected = row;
         retryTimer = setTimeout(
-          () => {
-            scope = '';
-            restore(api.chat());
-          },
+          () => loadTask(selected.id, selected.chat_id),
           Math.max(500, s.until - Date.now() + 100),
         );
+      }
     }
     for (const [name, file] of Object.entries(s.files))
       buttons.append(
@@ -302,9 +312,12 @@ export function createPanel(api) {
       let memory = '';
       if (resume) {
         const fresh = await st.get(resume.id);
-        if (fresh.rev !== resume.rev || fresh.state.model !== model)
-          throw Error('Откройте свежую задачу с исходной моделью ' + fresh.state.model + '.');
+        if (!alive()) return;
         row = fresh;
+        if (fresh.rev !== resume.rev)
+          throw Error('Задача обновлена. Проверьте её текущий шаг перед продолжением.');
+        if (fresh.state.model !== model)
+          throw Error('Выберите исходную модель задачи: ' + fresh.state.model + '.');
       } else {
         if (!(await consent()) || !alive()) return;
         if (staged.length && api.mode() !== 'agent')
@@ -393,10 +406,8 @@ export function createPanel(api) {
             elDialog.close();
             await api.open(t.chat_id);
             if (mine !== api.epoch()) return;
-            const loaded = await st.get(t.id);
+            await loadTask(t.id, t.chat_id);
             if (mine === api.epoch()) {
-              row = loaded;
-              paint();
               api.scroll();
             }
           }),

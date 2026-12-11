@@ -54,6 +54,7 @@ export function initial(goal, limits, permissions, model, previous) {
   };
 }
 const terminal = new Set(['completed', 'failed', 'cancelled']);
+class CheckpointError extends Error {}
 export function resumable(s) {
   return !terminal.has(s.status) && s.until <= Date.now();
 }
@@ -116,14 +117,12 @@ export function context(s, memory) {
     projectNote: s.notes,
     personalNote: memory || '',
     files: Object.entries(s.files).map(([name, f]) => [name, f.size]),
-    observations: s.log
-      .slice(-5)
-      .map((e) => ({
-        step: e.step,
-        tool: e.tool,
-        ok: e.ok,
-        data: JSON.stringify(e.result).slice(0, 1250),
-      })),
+    observations: s.log.slice(-5).map((e) => ({
+      step: e.step,
+      tool: e.tool,
+      ok: e.ok,
+      data: JSON.stringify(e.result).slice(0, 1250),
+    })),
     sources: s.sources.slice(-4),
     remaining: s.limits.requests - s.usage.requests,
     lastError: s.issue,
@@ -182,13 +181,25 @@ export async function execute({
     s.touched = now;
     s.status = status;
     s.until = release ? 0 : now + 65000;
-    await store.commit(row, structuredClone(s));
+    try {
+      await store.commit(row, structuredClone(s));
+    } catch (error) {
+      // A stale executor must not attempt a second write from its catch handler.
+      throw new CheckpointError(error.message, { cause: error });
+    }
     onUpdate(row);
   }
   const limit = (reason) => {
     throw new RangeError(reason);
   };
   const remaining = () => s.limits.timeMs - s.usage.elapsed - (Date.now() - tick);
+  function timeForWork() {
+    signal.throwIfAborted();
+    const ms = remaining();
+    if (ms <= 0) limit('Исчерпано время задачи.');
+    if (s.until <= Date.now()) throw Error('Срок выполнения шага истёк. Откройте задачу заново.');
+    return ms;
+  }
   await checkpoint(s.pending ? 'running' : s.plan.length ? 'running' : 'planning');
   try {
     while (true) {
@@ -204,12 +215,21 @@ export async function execute({
         s.usage.iterations++;
         s.usage.reserved += reserve;
         await checkpoint(s.plan.length ? 'running' : 'planning');
-        const reqSignal = AbortSignal.any([
-          signal,
-          AbortSignal.timeout(Math.max(1, Math.min(50000, remaining()))),
-        ]);
+        let timeout;
+        try {
+          timeout = Math.min(50000, timeForWork());
+        } catch (error) {
+          // This executor knows it has not dispatched the request. An abandoned
+          // executor cannot prove that, so its persisted reservation stays spent.
+          s.usage.requests--;
+          s.usage.iterations--;
+          s.usage.reserved -= reserve;
+          throw error;
+        }
+        const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
         const reply = await provider.next(msg, reqSignal);
-        signal.throwIfAborted();
+        timeForWork();
+        reqSignal.throwIfAborted();
         if (Number.isFinite(reply.tokens)) {
           s.usage.reported += reply.tokens;
           s.usage.measured++;
@@ -252,13 +272,14 @@ export async function execute({
           for (const label of s.plan.slice(0, -1))
             if (!s.log.some((e) => e.ok && e.label === label))
               throw Error('Шаг без подтверждённого результата: ' + label);
-          signal.throwIfAborted();
+          timeForWork();
           s.summary = call.args.summary;
           s.issue = '';
           s.pending = null;
           await checkpoint('completed', true);
           return s;
         } catch (e) {
+          if (e instanceof CheckpointError || e instanceof RangeError) throw e;
           signal.throwIfAborted();
           s.issue = e.message;
           entry(s, call, false, { error: s.issue });
@@ -277,11 +298,9 @@ export async function execute({
       approved = false;
       await checkpoint('tool_call');
       const copy = structuredClone(s);
+      const toolTime = Math.min(tool.timeout, timeForWork());
       try {
-        const bounded = AbortSignal.any([
-          signal,
-          AbortSignal.timeout(Math.max(1, Math.min(tool.timeout, remaining()))),
-        ]);
+        const bounded = AbortSignal.any([signal, AbortSignal.timeout(toolTime)]);
         let result = cached?.result;
         if (!cached) {
           try {
@@ -313,6 +332,7 @@ export async function execute({
       await checkpoint('running');
     }
   } catch (e) {
+    if (e instanceof CheckpointError) throw e;
     if (signal.aborted) {
       s.issue = signal.reason === 'cancel' ? 'Задача отменена.' : 'Выполнение приостановлено.';
       await checkpoint(signal.reason === 'cancel' ? 'cancelled' : 'paused', true);
