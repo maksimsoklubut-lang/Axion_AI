@@ -1,5 +1,6 @@
+import {CloudFailure,cloudFailureText} from './cloud-stability.js?v=1';
 import {guestDiagnostic as explainGuestFailure} from './guest-reminder.js?v=1';
-import {cloudIds,excludedOpenRouterModel,GUEST_GEMMA_IDS,isGuestGemma} from './workspace/registry.js?v=router-clean-1';
+import {cloudIds,excludedOpenRouterModel,GUEST_GEMMA_IDS,isGuestGemma} from './workspace/registry.js?v=stability-6-1';
 import { lease, sameTarget } from './data.js';
 import {parseOpenRouterFailure,activeBackoff,appliesToFailure,failureText,keySourceName,routeKeySource} from './openrouter-status.js?v=5';
 const CLOUD_PATH = '/functions/v1/smart-worker';
@@ -84,7 +85,7 @@ export class Backend {
       const r = await fetch(target.base, {
         headers: { Authorization: 'Bearer ' + data.session.access_token, apikey: this.config.publishableKey },
         cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
-        signal: AbortSignal.timeout(8000)
+        signal: AbortSignal.timeout(20000)
       });
       if (!r.ok) {
         const info = await r.json().catch(() => ({}));
@@ -110,6 +111,7 @@ export class Backend {
       target.openrouterModels = (Array.isArray(info.openrouter_models) ? info.openrouter_models : []).filter(m=>m && typeof m.id==='string' && !excludedOpenRouterModel(m.id) && /^or:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(m.id) && info.models?.includes(m.id) && typeof m.name==='string' && Number.isInteger(m.max_tokens) && m.max_tokens>0 && m.max_tokens<=131072);
       target.agentNative=Array.isArray(info.agent_native)?info.agent_native.filter(id=>info.models?.includes(id)):[];
       target.routerVersion=Number(info.router_version)||0;
+      target.outputCaps=Object.fromEntries(Object.entries(info.output_caps||{}).filter(([id,n])=>known.includes(id)&&Number.isInteger(n)&&n>=64&&n<=131072));
       target.googleThinkingLevels=Object.fromEntries(Object.entries(info.google_thinking_levels||{}).filter(([id,levels])=>known.includes(id)&&Array.isArray(levels)).map(([id,levels])=>[id,levels.filter(x=>['minimal','low','medium','high','xhigh'].includes(x))]));
       target.googleSource=keySourceName(info.google_source)?info.google_source:null;
       target.googleSources=Array.isArray(info.google_sources)?info.google_sources.filter(keySourceName):[];
@@ -254,7 +256,9 @@ export class Backend {
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
       const f=this.recordOpenrouterFailure?.(response.status,result,requestedModel,target);
-      if(f)throw Error(failureText(f));
+      const diagnostic=cloudFailureText(result,response.status);
+      if(f)throw new CloudFailure([failureText(f),diagnostic].filter(Boolean).join(' · '));
+      if(diagnostic)throw new CloudFailure(diagnostic);
       if(result.error==='key_source_changed')void this.refreshCloud(true);
       throw Error(result.error === 'google_advanced_not_allowed' ? 'Новые Gemini не разрешены для текущего ключа. Проверьте Community Keys и настройки сервера.' : result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'global_quota' ? 'Общий тестовый лимит Axion исчерпан. Попробуйте позже.' : result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :

@@ -306,7 +306,11 @@ export function messageNode(m, context) {
         [m.meta?.startsWith('Axion Agent · ')?'Axion Agent':m.meta, m.incomplete ? 'Ответ не завершён' : ''].filter(Boolean).join(' · '),
       ),
     );
+  if(!user&&m.incomplete&&typeof m.failure==='string')box.append(el('div','meta',m.failure.slice(0,800)));
   const actions = el('div', 'message-actions');
+  if(!user&&m.incomplete&&m.content?.trim()&&!m.meta?.startsWith('Axion Agent · ')){
+    const next=button('Продолжить ответ в новой ветке','retry');next.textContent='Продолжить ответ';next.onclick=()=>context.action('continue',m);actions.append(next);
+  }
   const operations = [
     ['copy', 'Копировать', () => copy(m.content)],
     [

@@ -1,3 +1,4 @@
+import {CloudFailure,cloudFailureText,incompleteText,safeTrace} from './cloud-stability.js?v=1';
 import { modelName } from './workspace/registry.js?v=router-clean-1';
 import { keySourceName, failureText, keyProvider } from './openrouter-status.js?v=5';
 import { el, preference } from './ui.js';
@@ -116,7 +117,8 @@ export async function generate({ service, target, payload, message, signal, host
     }
     if (e.type === 'error') {
       const f=['openrouter_error','google_error'].includes(e.error)?service.recordOpenrouterFailure?.(e.upstream_status,e,payload.cloud_model,target):null;
-      throw Error(f?failureText(f):'Сервер сообщил об ошибке генерации.');
+      const detail=cloudFailureText(e);
+      throw new CloudFailure([f?failureText(f):'',detail].filter(Boolean).join(' · ')||'Сервер сообщил об ошибке генерации.');
     }
     if (e.type === 'start') {
       record('Подготовка контекста', [modelName(actualModel, target) || actualModel,actualKeySource?keySourceName(actualKeySource)+' Key':''].filter(Boolean).join(' · '));
@@ -187,7 +189,8 @@ export async function generate({ service, target, payload, message, signal, host
           .filter(Boolean)
           .join(' · ');
         message.incomplete = !!e.hit_limit || !message.content;
-        record('Завершено');
+        if(message.incomplete){message.failure=incompleteText(e.finish_reason)+(safeTrace(e.trace_id)?' · ID '+e.trace_id:'');record('Ответ не завершён',message.failure);}
+        else {delete message.failure;record('Завершено');}
       }
     } else {
       const info = activityInfo(e);
@@ -222,9 +225,13 @@ export async function generate({ service, target, payload, message, signal, host
       },
       signal,
     );
-    if (!done) throw Error('Соединение прервалось до завершения ответа.');
+    if (!done) throw new CloudFailure(cloudFailureText({error:'stream_interrupted'}));
   } catch (e) {
     message.incomplete = true;
+    if(signal.aborted)message.failure='Генерация остановлена.';
+    else if(e?.name==='CloudFailure')message.failure=String(e.message).slice(0,800);
+    else if(e instanceof SyntaxError)message.failure=cloudFailureText({error:'stream_protocol'});
+    else message.failure='Запрос прерван. Повторите ответ или продолжите полученный текст.';
     if(actualKeySource)message.meta=[modelName(actualModel,target)||actualModel,keySourceName(actualKeySource)+' Key'].filter(Boolean).join(' · ');
     record(signal.aborted && signal.reason !== 'server' ? 'Остановлено' : 'Ошибка');
     throw e;

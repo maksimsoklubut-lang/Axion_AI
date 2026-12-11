@@ -28,5 +28,5 @@ export function failureText(failure,now=Date.now()) {
   const when=Number.isFinite(failure.retryAt) && failure.retryAt>now
     ? (failure.confirmed?'Повтор не ранее ':'Локальная пауза до ')+new Date(failure.retryAt).toLocaleString('ru')
     : 'Время восстановления не подтверждено';
-  return description.replaceAll('OpenRouter',label)+' · '+when+'. Выберите другую доступную модель, например '+(failure.provider==='google'?'GLM или OpenRouter.':'GLM или Gemini.');
+  return description.replaceAll('OpenRouter',label)+' · HTTP '+failure.code+' · '+when+'. Выберите другую доступную модель, например '+(failure.provider==='google'?'GLM или OpenRouter.':'GLM или Gemini.');
 }
