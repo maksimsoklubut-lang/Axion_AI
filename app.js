@@ -23,7 +23,7 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=agent-handoff';
+import { Backend } from './src/service.js?v=agent-resume-3';
 import { messageNode, clearPreview } from './src/messages.js?v=agent-handoff';
 import {
   installShell,
@@ -1401,10 +1401,10 @@ async function start() {
   }
 }
 async function loadAgent(){
- if(!agentPromise)agentPromise=import('./src/agent/panel.js?v=handoff').then(({createPanel})=>agentPanel=createPanel({
+ if(!agentPromise)agentPromise=import('./src/agent/panel.js?v=resume-3').then(({createPanel})=>agentPanel=createPanel({
    db:()=>db,service:()=>service,owner,life:()=>accountLife.signal,epoch:()=>epoch,chat:current,chatId:()=>active||newId(),open:selectChat,
    modelLabel:id=>modelName(id,service.cloudLive() || routeTarget())||id,
-   explore:task=>workspace.exploreTask(task), locked,
+   explore:task=>workspace.exploreTask(task), locked, begin, finish,
    mode:()=>$('workMode').value,scroll:()=>requestAnimationFrame(()=>$('agentPanel').scrollIntoView({block:'nearest'})),
    resume:(r,approved,taskModel)=>send({agentResume:r,agentApproved:approved,taskModel}),
    async completed(r, job) {
@@ -1424,7 +1424,7 @@ $('prefs').addEventListener('workspace-settings', async (event) => {
   $('agentOptions').disabled = true;
   $('agentSettingsMessage').textContent = '';
   try {
-    const { showAgentSettings } = await import('./src/agent/preferences.js');
+    const { showAgentSettings } = await import('./src/agent/preferences.js?v=resume-3');
     if (mine === epoch && $('prefs').open) showAgentSettings(owner);
   } catch (error) { errorNotice(error); }
 });

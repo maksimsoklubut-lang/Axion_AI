@@ -1,11 +1,18 @@
 import { inTaskQueue, localExecutor } from './queue.js';
 import { $, el, notify, download } from '../ui.js';
 import { action } from '../workspace/components.js';
-import { initial, execute, resumable } from './runtime.js';
+import {
+  initial,
+  execute,
+  resumable,
+  terminal,
+  acceptsModel,
+  needsAlternate,
+} from './runtime.js?v=resume-3';
 import { bytesOf, registry, fileName } from './tools.js';
-import { taskOptions, readDefaults } from './preferences.js';
+import { taskOptions, readDefaults } from './preferences.js?v=resume-3';
 import { TaskStore } from './store.js';
-import { createProvider } from './provider.js';
+import { createProvider } from './provider.js?v=resume-3';
 const labels = {
   planning: 'Планирование',
   running: 'Выполнение',
@@ -17,7 +24,7 @@ const labels = {
   failed: 'Остановлено по ошибке',
   cancelled: 'Отменено',
 };
-const terminal = (s) => ['completed', 'failed', 'cancelled'].includes(s.status);
+const taskModel = (s) => s.nextModel || s.model;
 const actions = {
   'project.list': 'Посмотреть файлы проекта',
   'project.create': 'Сохранить проект',
@@ -78,7 +85,7 @@ function fileButton(name, file) {
 export function createPanel(api) {
   let row = null,
     scope = '',
-    selectedModel = null,
+    saving = false,
     seq = 0,
     currentJob = null,
     staged = [],
@@ -87,7 +94,7 @@ export function createPanel(api) {
   const store = () => new TaskStore(api.db(), api.owner(), api.life());
   function reset() {
     scope = '';
-    selectedModel = null;
+    saving = false;
     row = null;
     seq++;
     currentJob = null;
@@ -133,7 +140,6 @@ export function createPanel(api) {
     const key = api.owner() + '|' + (chat?.id || '');
     if (scope === key) return;
     scope = key;
-    selectedModel = null;
     ++seq;
     row = null;
     paint();
@@ -148,13 +154,11 @@ export function createPanel(api) {
       if (n === seq && api.chat()?.id === chatId) {
         if (loaded.chat_id !== chatId || loaded.owner !== api.owner())
           throw Error('Эта задача относится к другому чату.');
-        if (row?.id !== id) selectedModel = null;
         row = loaded;
         paint();
         if (
           !terminal(loaded.state) &&
-          !['local', 'auto'].includes(loaded.state.model) &&
-          api.service().live() &&
+          !['local', 'auto'].includes(taskModel(loaded.state)) &&
           !api.service().cloudLive()
         )
           void api.service().refreshCloud(false, true);
@@ -187,27 +191,53 @@ export function createPanel(api) {
       $('messages').after(host);
     }
   }
+  async function updateIdle(task, change) {
+    if (task !== row || !resumable(task.state)) return;
+    const job = api.begin('agent-edit');
+    if (!job) return;
+    const st = store(),
+      epoch = api.epoch();
+    ++seq;
+    saving = true;
+    paint();
+    try {
+      await st.authorized();
+      if (epoch !== api.epoch() || task !== row) return;
+      await st.commit(task, { ...task.state, ...change });
+    } catch (error) {
+      if (epoch === api.epoch() && task === row) {
+        notify(error.message);
+        await loadTask(task.id, task.chat_id);
+      }
+    } finally {
+      if (epoch === api.epoch()) {
+        saving = false;
+        api.finish(job);
+        paint();
+      }
+    }
+  }
   function chooseModel() {
     if (api.locked() || !row || !api.owner()) return;
     const task = row,
       service = api.service();
     if (!service.cloudLive()) void service.refreshCloud(false, true);
+    const routeFor = (id) => (acceptsModel(task.state, id) ? service.agentTarget(id) : null);
     api.explore({
       catalogue: () => service.cloudLive() || service.chatTarget(),
       diagnostic: () => service.cloudDiagnostic() || 'Облачные модели недоступны.',
-      routeFor: (id) => service.agentTarget(id),
-      model: selectedModel || task.state.model,
+      routeFor,
+      model: taskModel(task.state),
       choose(id) {
-        if (api.locked() || task !== row || !service.agentTarget(id)) return false;
-        selectedModel = id;
-        paint();
+        if (api.locked() || task !== row || !routeFor(id)) return false;
+        if (id !== taskModel(task.state)) void updateIdle(task, { nextModel: id });
         return true;
       },
     });
   }
   function availableModel() {
-    const model = selectedModel || row.state.model;
-    return api.service().agentTarget(model) ? model : null;
+    const model = taskModel(row.state);
+    return acceptsModel(row.state, model) && api.service().agentTarget(model) ? model : null;
   }
   function paint() {
     clearTimeout(retryTimer);
@@ -232,11 +262,17 @@ export function createPanel(api) {
     const status = el(
       'span',
       'agent-status',
-      occupied
-        ? 'Ожидание освобождения задачи'
-        : !here && s.until
-          ? 'Приостановлено'
-          : labels[s.status],
+      saving
+        ? 'Сохранение…'
+        : occupied
+          ? 'Ожидание освобождения задачи'
+          : needsAlternate(s)
+            ? chosen
+              ? 'Можно продолжить'
+              : 'Нужна другая модель'
+            : !here && s.until
+              ? 'Приостановлено'
+              : labels[s.status],
     );
     status.setAttribute('role', 'status');
     const head = el('header', 'agent-head');
@@ -259,7 +295,27 @@ export function createPanel(api) {
       s.plan[s.pending.step - 1]
     )
       host.append(el('p', 'agent-step', s.plan[s.pending.step - 1]));
-    if (s.issue) host.append(el('p', 'agent-error', s.issue));
+    if (needsAlternate(s)) {
+      host.append(
+        el(
+          'p',
+          'agent-step',
+          'Модель ' +
+            api.modelLabel(s.model) +
+            ' трижды вернула некорректный ответ. Выполненные шаги сохранены.',
+        ),
+      );
+    } else if (s.issue) host.append(el('p', 'agent-error', s.issue));
+    if (idle && !saving && !occupied && !chosen && !needsAlternate(s))
+      host.append(
+        el(
+          'p',
+          'agent-unavailable',
+          'Модель ' +
+            api.modelLabel(taskModel(s)) +
+            ' сейчас недоступна. Выберите другую для продолжения.',
+        ),
+      );
     if (
       s.status === 'completed' &&
       s.summary &&
@@ -290,33 +346,30 @@ export function createPanel(api) {
         'arrow',
         () => api.resume(row, s.status === 'waiting_for_approval', chosen),
       );
-      b.disabled = occupied || !chosen;
+      b.disabled = saving || occupied || !chosen;
       b.classList.add('agent-continue');
-      buttons.append(b);
+      if (chosen || occupied || saving) buttons.append(b);
       const picker = action(
         chosen ? api.modelLabel(chosen) : 'Выбрать модель',
         'down',
         chooseModel,
       );
       picker.classList.add('agent-model');
+      picker.disabled = saving || occupied;
+      if (!chosen) picker.classList.add('agent-pick-required');
       picker.title = 'Сменить модель для продолжения';
       picker.setAttribute('aria-label', picker.title);
       buttons.append(picker);
-      const cancel = action('Отменить задачу', 'x', async () => {
-        if (api.locked()) return;
-        const mine = row,
-          epoch = api.epoch();
-        try {
-          const st = store();
-          await st.authorized();
-          if (!resumable(mine.state)) return;
-          await st.commit(mine, { ...mine.state, status: 'cancelled', pending: null, until: 0 });
-          if (epoch === api.epoch() && mine === row) paint();
-        } catch (e) {
-          if (epoch === api.epoch()) notify(e.message);
-        }
-      });
-      cancel.disabled = occupied;
+      const cancel = action('Отменить задачу', 'x', () =>
+        updateIdle(row, {
+          status: 'cancelled',
+          pending: null,
+          nextModel: null,
+          until: 0,
+          issue: '',
+        }),
+      );
+      cancel.disabled = saving || occupied;
       buttons.append(cancel);
       if (occupied) {
         const selected = row;
@@ -411,6 +464,7 @@ export function createPanel(api) {
       epoch = api.epoch(),
       alive = () => epoch === api.epoch() && !api.life().aborted;
     const executor = localExecutor();
+    ++seq;
     currentJob = job;
     try {
       await st.authorized();
@@ -444,7 +498,6 @@ export function createPanel(api) {
         scope = api.owner() + '|' + chat;
         seq++;
         row = created;
-        selectedModel = null;
         staged = [];
         $('agentAttached').textContent = '';
       }

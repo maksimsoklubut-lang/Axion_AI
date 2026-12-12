@@ -1,6 +1,6 @@
 import { $ } from '../ui.js';
 import { readScoped, saveScoped } from '../workspace/components.js';
-import { budget } from './runtime.js';
+import { budget } from './runtime.js?v=resume-3';
 
 const key = 'agent-defaults';
 const defaults = {

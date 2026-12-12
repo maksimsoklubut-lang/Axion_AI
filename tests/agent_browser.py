@@ -117,6 +117,18 @@ class AgentFixture(BackendFixture):
             self.routes.append(actual)
             if "notes.md" in context["goal"]:
                 count = len(context["observations"])
+                if "Восстанови" in context["goal"] and count == 1 and actual == "qwen-fixture":
+                    return await reply(
+                        json.dumps(
+                            {
+                                "type": "done",
+                                "model": actual,
+                                "content": "<private-invalid>",
+                                "tokens": 4,
+                            }
+                        ),
+                        typ="application/x-ndjson",
+                    )
                 actions = [
                     ("file.write", {"path": "notes.md", "text": "Черновик"}),
                     (
@@ -214,6 +226,14 @@ async def test_live_handoff(page, fixture, name, out):
     await expect(l("#composerModelName")).to_have_text("Авто")
     await expect(l("#agentPanel .agent-model")).to_contain_text("Gemini 3.1 Flash-Lite")
     await expect(status).to_have_text("Нужно подтверждение")
+    assert current["state"]["nextModel"] == "gemini-3.1-flash-lite"
+    before_reload = fixture.routes.copy()
+    await page.reload()
+    await expect(l("#serverText")).to_have_text("Сервер онлайн")
+    await expect(l("#agentPanel .agent-model")).to_contain_text("Gemini 3.1 Flash-Lite")
+    await expect(status).to_have_text("Нужно подтверждение")
+    assert fixture.routes == before_reload and current["state"]["files"] == {}
+    await l("#workMode").select_option("agent")
     assert current["state"]["usage"]["requests"] == 1
     if name == "chromium":
         await page.screenshot(path=str(out / "agent-confirm.png"), animations="disabled")
@@ -286,6 +306,29 @@ async def test_live_handoff(page, fixture, name, out):
     assert [entry["tool"] for entry in paused["state"]["log"]] == ["file.write", "file.replace"]
     assert fixture.routes[-4:] == ["qwen-fixture"] * 2 + ["gemma-4-31b-it"] * 2
     assert len(dialogs) == 3
+
+    await l("#prompt").fill("Восстанови notes.md")
+    await l("#send").click()
+    await expect(status).to_have_text("Нужна другая модель")
+    failed = list(fixture.tasks.values())[-1]
+    assert failed["state"]["usage"]["requests"] == 4
+    assert failed["state"]["files"]["notes.md"]["data"] == "Черновик"
+    assert "private-invalid" not in await l("#agentPanel").inner_text()
+    await l("#agentPanel").scroll_into_view_if_needed()
+    if name == "chromium":
+        await page.screenshot(path=str(out / "agent-recovery.png"), animations="disabled")
+    await l("#agentPanel .agent-model").click()
+    await expect(l("#modelList .ws-row").filter(has_text="Qwen4")).to_have_count(0)
+    await l("#modelList .ws-row").filter(has_text="Gemini 3.1 Flash-Lite").click()
+    await expect(status).to_have_text("Можно продолжить")
+    assert failed["state"]["usage"]["requests"] == 4
+    await l("#agentPanel .agent-continue").click()
+    await expect(status).to_have_text("Завершено")
+    recovered = failed["state"]
+    assert recovered["usage"]["requests"] == 6 and len(dialogs) == 3
+    assert recovered["files"]["notes.md"]["data"] == "Готово"
+    assert [entry["tool"] for entry in recovered["log"]] == ["file.write", "file.replace"]
+    assert "nextModel" not in recovered and len(recovered["modelHistory"]) == 1
 
 
 async def run(name, out):
@@ -393,6 +436,7 @@ async def run(name, out):
             await page.reload()
             await expect(l("#agentPanel .agent-status")).to_have_text("Нужно подтверждение")
             await expect(l("#serverText")).to_have_text("Axion Cloud")
+            await expect(l("#agentPanel .agent-unavailable")).to_contain_text("недоступна")
             await l("#agentPanel").get_by_role(
                 "button", name="Сменить модель для продолжения"
             ).click()
@@ -435,7 +479,7 @@ async def run(name, out):
             print(
                 name,
                 browser.version,
-                "passed: six viewports, guest signup, lost acknowledgement, tab recovery, retained budget, saved defaults, handoff with Kaggle online/offline, refused consent, all policies, previous files and byte-exact download",
+                "passed: six viewports, guest signup, lost acknowledgement, tab recovery, retained budget, saved defaults, handoff with Kaggle online/offline, saved model on reload, invalid output recovery, refused consent, all policies, previous files and byte-exact download",
             )
         except Exception:
             print(
