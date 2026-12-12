@@ -234,6 +234,8 @@ async def run(browser_name, out):
             await l("#prompt").fill("Квота")
             await l("#send").click()
             await expect(l("#noticeText")).to_contain_text("Лимит выбранной модели")
+            # The quota notice precedes the final history write. Navigation is locked until it finishes.
+            await expect(l("#workMode")).to_be_enabled()
             await nav("analytics")
             await expect(l(".metric").first).to_contain_text("6")
             checks.append(

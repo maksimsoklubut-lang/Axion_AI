@@ -1,7 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initial, budget, execute, context } from '../src/agent/runtime.js';
-import { bytesOf, registry, verifyFiles } from '../src/agent/tools.js';
+import { createProvider } from '../src/agent/provider.js';
+import { Backend } from '../src/service.js';
+import {
+  bytesOf,
+  registry,
+  verifyFiles,
+  approvalNeeded,
+  validateCall,
+} from '../src/agent/tools.js';
+import { readDefaults, taskOptions } from '../src/agent/preferences.js';
 import { modeFor } from '../src/agent/modes.js';
 import { encodeDecision, nativeBody } from '../supabase/functions/axion-gemini/agent-native.ts';
 function harness(goal = 'Prepare answer.md', n = 5) {
@@ -101,6 +110,116 @@ test('checkpoint survives reload; replacement requires approval, spent calls are
   assert.equal(done.status, 'completed');
   assert.equal(done.files['answer.md'].data, 'final');
   assert.equal(done.usage.requests, 3);
+});
+test('only a different model can recover malformed decisions within the original budget', async () => {
+  const h = harness('Prepare answer.md', 8);
+  const spec = { plan: ['Save', 'Verify'] };
+  const invalid = Array(3).fill('<private-invalid>');
+  const failed = await drive(h, [
+    call(1, 'file.write', { path: 'answer.md', text: 'ок' }, spec),
+    ...invalid,
+  ]);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.usage.requests, 4);
+  assert.equal(failed.files['answer.md'].data, 'ок');
+  assert.ok(!JSON.stringify(h.state).includes('private-invalid'));
+  for (const model of ['local', 'auto', 'fixture', undefined])
+    await assert.rejects(drive(h, [], { model }), /другую модель/);
+  await h.store.commit(h.row, { ...h.state, nextModel: 'other' });
+  const done = await drive(
+    h,
+    [
+      (ctx) => {
+        assert.deepEqual(ctx.completedSteps, [1]);
+        return call(2, 'finish', { summary: 'OK' }, spec);
+      },
+    ],
+    { model: 'other' },
+  );
+  assert.equal(done.status, 'completed');
+  assert.equal(done.log.length, 1);
+  assert.equal(done.usage.requests, 5);
+  assert.ok(done.usage.reserved > failed.usage.reserved);
+  assert.equal(done.nextModel, undefined);
+  assert.equal(done.modelHistory.length, 1);
+  const exhausted = harness('Prepare answer.md', 3);
+  await drive(exhausted, invalid);
+  await assert.rejects(drive(exhausted, [], { model: 'other' }), /завершена/);
+});
+test('preflight failures release the reservation, a lost response stays spent on both routes', async (t) => {
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    sent.push(url);
+    throw Error('response lost');
+  });
+  const base = 'https://fixture.supabase.co';
+  const local = { base: 'https://compute.axion.test', instance: 'local' };
+  const cloud = {
+    base: base + '/functions/v1/smart-worker',
+    provider: 'gemini',
+    instance: 'cloud',
+  };
+  const service = Object.assign(Object.create(Backend.prototype), {
+    config: { supabaseUrl: base },
+    account: () => ({ owner: 'a', epoch: 1 }),
+    live: () => local,
+    cloudLive: () => cloud,
+    db: {
+      auth: {
+        getSession: async () => ({
+          data: { session: { user: { id: 'a' }, access_token: 'fixture' } },
+        }),
+      },
+    },
+    set() {},
+  });
+  const h = harness();
+  const provider = createProvider(service, local, {}, 'local');
+  const blocked = await drive(h, [], { provider });
+  assert.equal(blocked.status, 'paused');
+  assert.deepEqual(sent, [local.base + '/api/account']);
+  assert.equal(blocked.usage.requests + blocked.usage.iterations + blocked.usage.reserved, 0);
+  service.scope = { epoch: 1, target: local, value: 'scope' };
+  const lost = await drive(h, [], { provider });
+  assert.equal(lost.usage.requests, 1);
+  assert.ok(lost.usage.reserved > 0);
+  const model = 'gemini-3.1-flash-lite';
+  const remote = createProvider(service, cloud, { cloud_model: model }, model);
+  const rejected = await drive(h, [], { provider: remote, model });
+  assert.equal(rejected.usage.requests, 1);
+  assert.equal(rejected.usage.reserved, lost.usage.reserved);
+  service.live = () => null;
+  const remoteLost = await drive(h, [], { provider: remote, model });
+  assert.equal(remoteLost.usage.requests, 2);
+  assert.deepEqual(sent, [local.base + '/api/account', local.base + '/api/chat', cloud.base]);
+});
+test('a new model sees completed steps beyond the last five observations, including after replanning', async () => {
+  const h = harness('Prepare answer.md', 15);
+  const labels = ['Draft', 'Notes', 'Sources', 'Check', 'Parse', 'Save', 'Edit', 'Verify'];
+  const spec = { plan: labels };
+  const files = ['answer.md', 'a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'];
+  const pending = await drive(h, [
+    ...files.map((path, i) => call(i + 1, 'file.write', { path, text: 'draft' }, spec)),
+    call(7, 'file.replace', { path: 'answer.md', find: 'draft', replacement: 'ready' }, spec),
+  ]);
+  assert.equal(pending.status, 'waiting_for_approval');
+  const revised = context({ ...pending, plan: ['New step', 'Draft', 'Edit'] });
+  assert.deepEqual(revised.completedSteps, [2]);
+  const done = await drive(
+    h,
+    [
+      (ctx) => {
+        assert.equal(ctx.observations.length, 5);
+        assert.deepEqual(ctx.completedSteps, [1, 2, 3, 4, 5, 6, 7]);
+        return call(8, 'finish', { summary: 'Ready' }, spec);
+      },
+    ],
+    { approved: true, model: 'second' },
+  );
+  assert.equal(done.status, 'completed');
+  assert.equal(done.files['answer.md'].data, 'ready');
+  assert.equal(done.usage.requests, 8);
+  assert.equal(done.log.length, 7);
 });
 test('premature text, missing artifacts, invalid arguments and exhausted budgets never complete', async () => {
   const h = harness('Prepare answer.md', 2);
@@ -251,4 +370,82 @@ test('a concurrent checkpoint conflict stops the old executor before any follow-
   );
   assert.equal(writes, 2);
   assert.equal(calls, 0);
+});
+
+for (const [policy, prompts] of [
+  ['ask', 2],
+  ['safe', 1],
+  ['all', 0],
+]) {
+  test('saved approval policy governs actual tool execution: ' + policy, async () => {
+    const h = harness();
+    const row = h.row;
+    row.state.permissions.approval = policy;
+    await h.store.commit(row, row.state);
+    const spec = { plan: ['Save', 'Verify'] };
+    const replies = [
+      call(1, 'file.write', { path: 'answer.md', text: 'one' }, spec),
+      call(1, 'file.replace', { path: 'answer.md', find: 'one', replacement: 'two' }, spec),
+      call(2, 'finish', { summary: 'Saved' }, spec),
+    ];
+    let pauses = 0;
+    let state = await drive(h, replies);
+    while (state.status === 'waiting_for_approval') {
+      assert.ok(++pauses <= prompts);
+      const used = state.usage.requests;
+      const resume = await drive(h, [], { model: 'second' });
+      assert.equal(resume.model, state.model);
+      assert.equal(resume.usage.requests, used);
+      state = await drive(h, replies.slice(used), { approved: true, model: 'second' });
+    }
+    assert.equal(pauses, prompts);
+    assert.equal(state.status, 'completed');
+    assert.equal(state.files['answer.md'].data, 'two');
+    assert.equal(state.usage.requests, 3);
+    assert.equal(state.log.length, 2);
+    if (prompts)
+      assert.deepEqual(
+        state.modelHistory.map((e) => [e.from, e.to]),
+        [['local', 'second']],
+      );
+    // The policy never grants tools outside the user's selected scope.
+    assert.throws(() => validateCall(state, { tool: 'github.read', args: { path: 'README.md' } }));
+    assert.throws(() => validateCall(state, { tool: 'web.search', args: { query: 'Axion' } }));
+    assert.equal(
+      approvalNeeded(registry.get('web.read'), state, { title: 'Earth' }, true),
+      policy === 'ask',
+    );
+  });
+}
+test('legacy checkpoints prompt for overwrites; defaults are isolated and validated', () => {
+  const h = harness();
+  const state = h.state;
+  state.notes = 'saved';
+  assert.equal(approvalNeeded(registry.get('project.note'), state, { text: 'replacement' }), true);
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key) => storage.get(key) || null },
+  });
+  try {
+    assert.equal(readDefaults('a').approval, 'safe');
+    storage.set(
+      'axion-v5:a:agent-defaults',
+      JSON.stringify({ approval: 'all', profile: 'balanced' }),
+    );
+    assert.equal(taskOptions(readDefaults('a')).limits.steps, 15);
+    assert.equal(readDefaults('a').approval, 'all');
+    assert.equal(readDefaults('b').approval, 'safe');
+    assert.equal(readDefaults(null).approval, 'safe');
+    storage.set(
+      'axion-v5:b:agent-defaults',
+      JSON.stringify({ approval: 'all', profile: 'invalid' }),
+    );
+    assert.equal(readDefaults('b').approval, 'safe');
+    assert.throws(() => taskOptions({ ...readDefaults('a'), repo: 'https://example.org' }));
+  } finally {
+    if (old) Object.defineProperty(globalThis, 'localStorage', old);
+    else delete globalThis.localStorage;
+  }
 });

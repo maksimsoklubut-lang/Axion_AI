@@ -214,7 +214,7 @@ async def suite(p, browser_name, base, out):
         await expect(l('.katex')).to_have_count(1)
         await expect(l('table td').first).to_have_text('Python')
         await expect(l('.code-block .token')).not_to_have_count(0)
-        await expect(l('input[type=checkbox]:disabled')).to_have_count(1)
+        await expect(l('.assistant .body input[type=checkbox]:disabled')).to_have_count(1)
         await expect(l('.body details summary')).to_have_text('Подробнее')
         saved=next(iter(backend.rows[A].values()))
         assert saved['messages'][-1]['content']==OUTPUT and saved['revision']==2

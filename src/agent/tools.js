@@ -343,10 +343,13 @@ export function validateCall(state, call) {
   if (t.permission === 'project' && call.args.path) fileName(call.args.path);
   return t;
 }
-export function approvalNeeded(t, s, a) {
+export function approvalNeeded(t, s, a, cached = false) {
+  if (s.permissions.approval === 'ask') return true;
+  if (s.permissions.approval === 'all' || cached) return false;
   return (
     t.risk === 'external' ||
     (t.id === 'project.create' && !!s.project) ||
+    (t.id === 'project.note' && !!s.notes && s.notes !== a.text) ||
     (['file.write', 'file.replace', 'archive.zip'].includes(t.id) && Object.hasOwn(s.files, a.path))
   );
 }
