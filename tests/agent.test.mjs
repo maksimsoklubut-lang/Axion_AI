@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initial, budget, execute, context } from '../src/agent/runtime.js';
+import { createProvider } from '../src/agent/provider.js';
+import { Backend } from '../src/service.js';
 import {
   bytesOf,
   registry,
@@ -108,6 +110,88 @@ test('checkpoint survives reload; replacement requires approval, spent calls are
   assert.equal(done.status, 'completed');
   assert.equal(done.files['answer.md'].data, 'final');
   assert.equal(done.usage.requests, 3);
+});
+test('only a different model can recover malformed decisions within the original budget', async () => {
+  const h = harness('Prepare answer.md', 8);
+  const spec = { plan: ['Save', 'Verify'] };
+  const invalid = Array(3).fill('<private-invalid>');
+  const failed = await drive(h, [
+    call(1, 'file.write', { path: 'answer.md', text: 'ок' }, spec),
+    ...invalid,
+  ]);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.usage.requests, 4);
+  assert.equal(failed.files['answer.md'].data, 'ок');
+  assert.ok(!JSON.stringify(h.state).includes('private-invalid'));
+  for (const model of ['local', 'auto', 'fixture', undefined])
+    await assert.rejects(drive(h, [], { model }), /другую модель/);
+  await h.store.commit(h.row, { ...h.state, nextModel: 'other' });
+  const done = await drive(
+    h,
+    [
+      (ctx) => {
+        assert.deepEqual(ctx.completedSteps, [1]);
+        return call(2, 'finish', { summary: 'OK' }, spec);
+      },
+    ],
+    { model: 'other' },
+  );
+  assert.equal(done.status, 'completed');
+  assert.equal(done.log.length, 1);
+  assert.equal(done.usage.requests, 5);
+  assert.ok(done.usage.reserved > failed.usage.reserved);
+  assert.equal(done.nextModel, undefined);
+  assert.equal(done.modelHistory.length, 1);
+  const exhausted = harness('Prepare answer.md', 3);
+  await drive(exhausted, invalid);
+  await assert.rejects(drive(exhausted, [], { model: 'other' }), /завершена/);
+});
+test('preflight failures release the reservation, a lost response stays spent on both routes', async (t) => {
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    sent.push(url);
+    throw Error('response lost');
+  });
+  const base = 'https://fixture.supabase.co';
+  const local = { base: 'https://compute.axion.test', instance: 'local' };
+  const cloud = {
+    base: base + '/functions/v1/smart-worker',
+    provider: 'gemini',
+    instance: 'cloud',
+  };
+  const service = Object.assign(Object.create(Backend.prototype), {
+    config: { supabaseUrl: base },
+    account: () => ({ owner: 'a', epoch: 1 }),
+    live: () => local,
+    cloudLive: () => cloud,
+    db: {
+      auth: {
+        getSession: async () => ({
+          data: { session: { user: { id: 'a' }, access_token: 'fixture' } },
+        }),
+      },
+    },
+    set() {},
+  });
+  const h = harness();
+  const provider = createProvider(service, local, {}, 'local');
+  const blocked = await drive(h, [], { provider });
+  assert.equal(blocked.status, 'paused');
+  assert.deepEqual(sent, [local.base + '/api/account']);
+  assert.equal(blocked.usage.requests + blocked.usage.iterations + blocked.usage.reserved, 0);
+  service.scope = { epoch: 1, target: local, value: 'scope' };
+  const lost = await drive(h, [], { provider });
+  assert.equal(lost.usage.requests, 1);
+  assert.ok(lost.usage.reserved > 0);
+  const model = 'gemini-3.1-flash-lite';
+  const remote = createProvider(service, cloud, { cloud_model: model }, model);
+  const rejected = await drive(h, [], { provider: remote, model });
+  assert.equal(rejected.usage.requests, 1);
+  assert.equal(rejected.usage.reserved, lost.usage.reserved);
+  service.live = () => null;
+  const remoteLost = await drive(h, [], { provider: remote, model });
+  assert.equal(remoteLost.usage.requests, 2);
+  assert.deepEqual(sent, [local.base + '/api/account', local.base + '/api/chat', cloud.base]);
 });
 test('a new model sees completed steps beyond the last five observations, including after replanning', async () => {
   const h = harness('Prepare answer.md', 15);

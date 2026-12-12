@@ -231,7 +231,7 @@ export class Backend {
     const context=this.account();
     this.orFailures=(this.orFailures||[]).filter(f=>!(f.owner===context.owner && f.epoch===context.epoch && appliesToFailure(f,model,routeKeySource(model,target))));
   }
-  async cloudApi(path, options, target) {
+  async cloudApi(path, options, target, onDispatch) {
     const context = this.account();
     const valid = () => context.owner && this.account().epoch === context.epoch &&
       this.account().owner === context.owner;
@@ -260,6 +260,7 @@ export class Backend {
     options.signal?.throwIfAborted();
     const backoff=this.openrouterBackoff?.(requestedModel,target);
     if(backoff)throw Error(failureText(backoff));
+    onDispatch?.();
     const response = await fetch(target.base, {
       ...options, headers: {
         Authorization: 'Bearer ' + data.session.access_token,
@@ -344,9 +345,9 @@ export class Backend {
       }
     }
   }
-  async api(path, options = {}, target = this.target) {
+  async api(path, options = {}, target = this.target, onDispatch) {
     if(target?.guest)return this.guestApi(path,options,target);
-    if (target?.provider === 'gemini') return this.cloudApi(path, options, target);
+    if (target?.provider === 'gemini') return this.cloudApi(path, options, target, onDispatch);
     const context = this.account();
     const valid = () =>
       context.owner && this.account().epoch === context.epoch && sameTarget(target, this.live());
@@ -377,6 +378,7 @@ export class Backend {
     options.signal?.throwIfAborted();
     let response;
     try {
+      onDispatch?.();
       response = await fetch(target.base + path, {
         ...options,
         headers,

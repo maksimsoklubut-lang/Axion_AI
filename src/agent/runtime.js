@@ -53,10 +53,34 @@ export function initial(goal, limits, permissions, model, previous) {
     formatErrors: 0,
   };
 }
-const terminal = new Set(['completed', 'failed', 'cancelled']);
 class CheckpointError extends Error {}
+
+// Old v6 checkpoints also record formatErrors, so they can be handed off safely.
+export function needsAlternate(s) {
+  return (
+    s.status === 'failed' &&
+    s.formatErrors >= 3 &&
+    !s.pending &&
+    s.usage.requests < s.limits.requests &&
+    s.usage.iterations < s.limits.steps &&
+    s.usage.elapsed < s.limits.timeMs &&
+    s.usage.reserved < s.limits.tokens
+  );
+}
+export function terminal(s) {
+  return (
+    s.status === 'completed' ||
+    s.status === 'cancelled' ||
+    (s.status === 'failed' && !needsAlternate(s))
+  );
+}
+export function acceptsModel(s, id) {
+  return (
+    !needsAlternate(s) || Boolean(id && id !== 'auto' && id !== s.model && id !== s.actualModel)
+  );
+}
 export function resumable(s) {
-  return !terminal.has(s.status) && s.until <= Date.now();
+  return !terminal(s) && s.until <= Date.now();
 }
 function strings(list, max, limit) {
   return (
@@ -175,8 +199,10 @@ export async function execute({
 }) {
   let s = structuredClone(row.state);
   if (!resumable(s)) throw Error('Эта задача завершена или занята другим исполнителем.');
+  if (!acceptsModel(s, model)) throw Error('Для продолжения выберите другую модель.');
   approved = approved === true && s.status === 'waiting_for_approval' && Boolean(s.pending);
   if (s.status === 'waiting_for_approval' && !approved) return s;
+  delete s.nextModel;
   if (model && model !== s.model) {
     s.modelHistory = [
       ...(s.modelHistory || []),
@@ -190,6 +216,8 @@ export async function execute({
     if (s.pending && !s.pending.model) s.pending.model = s.actualModel || s.model;
     s.model = model;
     s.actualModel = '';
+    s.formatErrors = 0;
+    s.issue = '';
   }
   let tick = Date.now();
   if (s.until && s.touched)
@@ -235,25 +263,32 @@ export async function execute({
         s.usage.iterations++;
         s.usage.reserved += reserve;
         await checkpoint(s.plan.length ? 'running' : 'planning');
-        let timeout;
+        let reqSignal,
+          reply,
+          dispatched = false;
         try {
-          timeout = Math.min(50000, timeForWork());
+          const timeout = Math.min(50000, timeForWork());
+          reqSignal = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+          dispatched = !provider.reportsDispatch;
+          reply = await provider.next(msg, reqSignal, () => {
+            dispatched = true;
+          });
         } catch (error) {
-          // This executor knows it has not dispatched the request. An abandoned
-          // executor cannot prove that, so its persisted reservation stays spent.
-          s.usage.requests--;
-          s.usage.iterations--;
-          s.usage.reserved -= reserve;
+          // Refund only a proven pre-dispatch failure. A lost response stays spent.
+          if (!dispatched) {
+            s.usage.requests--;
+            s.usage.iterations--;
+            s.usage.reserved -= reserve;
+          }
           throw error;
         }
-        const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
-        const reply = await provider.next(msg, reqSignal);
         timeForWork();
         reqSignal.throwIfAborted();
         if (Number.isFinite(reply.tokens)) {
           s.usage.reported += reply.tokens;
           s.usage.measured++;
         }
+        s.actualModel = reply.model || s.actualModel;
         try {
           const call = proposal(JSON.parse(reply.text), s);
           s.formatErrors = 0;
@@ -265,9 +300,12 @@ export async function execute({
             args: call.args,
             model: reply.model || s.model,
           };
-          s.actualModel = reply.model || s.actualModel;
         } catch (error) {
-          s.issue = String(error.message).slice(0, 400);
+          // JSON.parse errors can include private fragments of the provider response.
+          s.issue =
+            error instanceof SyntaxError
+              ? 'Модель вернула ответ в неверном формате. Требуется JSON.'
+              : String(error.message).slice(0, 400);
           if (++s.formatErrors >= 3)
             throw Error('Провайдер трижды вернул недопустимое действие. ' + s.issue);
           await checkpoint('planning');
@@ -359,7 +397,7 @@ export async function execute({
   } catch (e) {
     if (e instanceof CheckpointError) throw e;
     if (signal.aborted) {
-      s.issue = signal.reason === 'cancel' ? 'Задача отменена.' : 'Выполнение приостановлено.';
+      s.issue = signal.reason === 'server' ? 'Связь с сервером прервалась.' : '';
       await checkpoint(signal.reason === 'cancel' ? 'cancelled' : 'paused', true);
     } else {
       s.issue = String(e.message || e).slice(0, 500);

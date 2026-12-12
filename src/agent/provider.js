@@ -1,6 +1,6 @@
 import { readEvents } from '../service.js';
 import { thinkingModes, outputCap } from '../workspace/registry.js';
-import { catalog, context } from './runtime.js';
+import { catalog, context } from './runtime.js?v=resume-3';
 export function capabilities(model, route) {
   const remote = route?.openrouterModels?.find((m) => m.id === model);
   return {
@@ -20,6 +20,7 @@ export function createProvider(service, target, params, model) {
     maxOutput = Math.min(1800, outputCap(model, target));
   return {
     maxOutput,
+    reportsDispatch: true,
     prepare(state, memory) {
       return (
         rules +
@@ -29,7 +30,7 @@ export function createProvider(service, target, params, model) {
         JSON.stringify(context(state, memory))
       );
     },
-    async next(prompt, signal) {
+    async next(prompt, signal, onDispatch) {
       const response = await service.api(
         '/api/chat',
         {
@@ -49,6 +50,7 @@ export function createProvider(service, target, params, model) {
           }),
         },
         target,
+        onDispatch,
       );
       let text = '',
         done = false,
