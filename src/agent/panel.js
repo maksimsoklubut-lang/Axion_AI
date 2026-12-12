@@ -40,6 +40,31 @@ function actionLabel(call, repo) {
       : a.path || a.title || a.query || a.name;
   return (actions[call.tool] || call.tool) + (target ? ' · ' + target : '');
 }
+function actionPreview(call) {
+  const { args } = call;
+  const preview = el('details', 'agent-inspect');
+  const text = el('pre', 'agent-args');
+  if (call.tool === 'file.replace') {
+    text.append(
+      el('span', 'agent-before', '− ' + args.find),
+      '\n',
+      el('span', 'agent-after', '+ ' + args.replacement),
+    );
+  } else if (call.tool === 'file.write' || call.tool === 'project.note') {
+    text.textContent = args.text;
+  } else if (call.tool === 'archive.zip' || call.tool === 'project.create') {
+    text.textContent = (args.files || args.tasks).join('\n');
+  } else return null;
+  preview.append(
+    el(
+      'summary',
+      '',
+      call.tool === 'file.replace' ? 'Показать изменения' : 'Посмотреть содержимое',
+    ),
+    text,
+  );
+  return preview;
+}
 function fileButton(name, file) {
   return action(name + ' · ' + file.size + ' Б', 'download', () =>
     download(
@@ -53,6 +78,7 @@ function fileButton(name, file) {
 export function createPanel(api) {
   let row = null,
     scope = '',
+    selectedModel = null,
     seq = 0,
     currentJob = null,
     staged = [],
@@ -61,6 +87,7 @@ export function createPanel(api) {
   const store = () => new TaskStore(api.db(), api.owner(), api.life());
   function reset() {
     scope = '';
+    selectedModel = null;
     row = null;
     seq++;
     currentJob = null;
@@ -69,6 +96,7 @@ export function createPanel(api) {
     clearTimeout(retryTimer);
     host.replaceChildren();
     host.hidden = true;
+    $('messages').after(host);
     $('agentFiles').value = '';
     $('agentRepo').value = '';
     $('agentResearch').checked = false;
@@ -105,6 +133,7 @@ export function createPanel(api) {
     const key = api.owner() + '|' + (chat?.id || '');
     if (scope === key) return;
     scope = key;
+    selectedModel = null;
     ++seq;
     row = null;
     paint();
@@ -116,12 +145,23 @@ export function createPanel(api) {
     const n = ++seq;
     try {
       const loaded = await store().get(id);
-      if (n === seq && loaded.chat_id === chatId && api.chat()?.id === chatId) {
+      if (n === seq && api.chat()?.id === chatId) {
+        if (loaded.chat_id !== chatId || loaded.owner !== api.owner())
+          throw Error('Эта задача относится к другому чату.');
+        if (row?.id !== id) selectedModel = null;
         row = loaded;
         paint();
+        if (
+          !terminal(loaded.state) &&
+          !['local', 'auto'].includes(loaded.state.model) &&
+          api.service().live() &&
+          !api.service().cloudLive()
+        )
+          void api.service().refreshCloud(false, true);
       }
     } catch (e) {
       if (n === seq) {
+        if (row) return notify(e.message);
         host.hidden = false;
         host.replaceChildren(
           el('p', '', e.message),
@@ -129,6 +169,45 @@ export function createPanel(api) {
         );
       }
     }
+  }
+  async function openTask(id) {
+    if (api.locked() || !api.owner() || !api.chat()) return;
+    await loadTask(id, api.chat().id);
+    if (row?.id === id) api.scroll();
+  }
+  function place() {
+    if (row && host.isConnected && host.previousElementSibling?.dataset.agentOpen === row.id)
+      return;
+    const marker = Array.from($('messages').querySelectorAll('[data-agent-open]')).find(
+      (button) => button.dataset.agentOpen === row?.id,
+    );
+    if (marker) {
+      if (marker.nextElementSibling !== host) marker.after(host);
+    } else if (host.previousElementSibling !== $('messages')) {
+      $('messages').after(host);
+    }
+  }
+  function chooseModel() {
+    if (api.locked() || !row || !api.owner()) return;
+    const task = row,
+      service = api.service();
+    if (!service.cloudLive()) void service.refreshCloud(false, true);
+    api.explore({
+      catalogue: () => service.cloudLive() || service.chatTarget(),
+      diagnostic: () => service.cloudDiagnostic() || 'Облачные модели недоступны.',
+      routeFor: (id) => service.agentTarget(id),
+      model: selectedModel || task.state.model,
+      choose(id) {
+        if (api.locked() || task !== row || !service.agentTarget(id)) return false;
+        selectedModel = id;
+        paint();
+        return true;
+      },
+    });
+  }
+  function availableModel() {
+    const model = selectedModel || row.state.model;
+    return api.service().agentTarget(model) ? model : null;
   }
   function paint() {
     clearTimeout(retryTimer);
@@ -138,12 +217,13 @@ export function createPanel(api) {
       : null;
     host.replaceChildren();
     host.hidden = !row;
+    place();
     if (!row) return;
     const s = row.state,
       here = Boolean(currentJob),
       idle = !here && !terminal(s),
       occupied = idle && s.until > Date.now();
-    const chosen = api.model();
+    const chosen = availableModel();
     host.dataset.task = row.id;
     host.dataset.model = chosen || '';
     const details = el('details', 'agent-log');
@@ -160,7 +240,7 @@ export function createPanel(api) {
     );
     status.setAttribute('role', 'status');
     const head = el('header', 'agent-head');
-    head.append(el('strong', '', 'Axion Agent'), status);
+    head.append(status);
     host.append(head);
     const plan = el('ol', 'agent-plan');
     s.plan.forEach((v, i) => {
@@ -194,12 +274,9 @@ export function createPanel(api) {
     if (s.status === 'waiting_for_approval' && s.pending) {
       const p = s.pending;
       host.append(el('p', 'agent-step', actionLabel(p, s.permissions.repo)));
-      const inspect = el('details', 'agent-inspect');
-      inspect.append(
-        el('summary', '', 'Параметры действия'),
-        el('pre', 'agent-args', JSON.stringify(p.args, null, 2)),
-      );
-      host.append(inspect);
+      const preview = actionPreview(p);
+      if (preview) host.append(preview);
+      details.append(el('pre', 'agent-args', JSON.stringify(p.args, null, 2)));
     }
     const buttons = el('div', 'agent-actions');
     if (here)
@@ -211,7 +288,7 @@ export function createPanel(api) {
       const b = action(
         s.status === 'waiting_for_approval' ? 'Подтвердить действие' : 'Продолжить',
         'arrow',
-        () => api.resume(row, s.status === 'waiting_for_approval'),
+        () => api.resume(row, s.status === 'waiting_for_approval', chosen),
       );
       b.disabled = occupied || !chosen;
       b.classList.add('agent-continue');
@@ -219,12 +296,14 @@ export function createPanel(api) {
       const picker = action(
         chosen ? api.modelLabel(chosen) : 'Выбрать модель',
         'down',
-        api.explore,
+        chooseModel,
       );
+      picker.classList.add('agent-model');
       picker.title = 'Сменить модель для продолжения';
       picker.setAttribute('aria-label', picker.title);
       buttons.append(picker);
       const cancel = action('Отменить задачу', 'x', async () => {
+        if (api.locked()) return;
         const mine = row,
           epoch = api.epoch();
         try {
@@ -302,8 +381,12 @@ export function createPanel(api) {
       const line = el('details');
       line.append(
         el('summary', '', (e.ok ? 'Выполнено' : 'Ошибка') + ' · ' + (actions[e.tool] || e.tool)),
-        el('pre', 'agent-args', JSON.stringify(e.result, null, 2)),
       );
+      if (e.model) line.append(el('small', '', api.modelLabel(e.model)));
+      line.addEventListener('toggle', () => {
+        if (line.open && !line.querySelector('pre'))
+          line.append(el('pre', 'agent-args', JSON.stringify(e.result, null, 2)));
+      });
       details.append(line);
     }
     for (const source of s.sources) {
@@ -336,6 +419,8 @@ export function createPanel(api) {
       if (resume) {
         const fresh = await st.get(resume.id);
         if (!alive()) return;
+        if (fresh.chat_id !== api.chat()?.id || fresh.owner !== api.owner())
+          throw Error('Задача недоступна в этом чате.');
         row = fresh;
         if (fresh.rev !== resume.rev)
           throw Error('Задача обновлена. Проверьте её текущий шаг перед продолжением.');
@@ -359,6 +444,7 @@ export function createPanel(api) {
         scope = api.owner() + '|' + chat;
         seq++;
         row = created;
+        selectedModel = null;
         staged = [];
         $('agentAttached').textContent = '';
       }
@@ -455,8 +541,13 @@ export function createPanel(api) {
     }
   }
   function modelChanged() {
-    if (row && !currentJob && !terminal(row.state) && host.dataset.model !== (api.model() || ''))
+    if (
+      row &&
+      !currentJob &&
+      !terminal(row.state) &&
+      host.dataset.model !== (availableModel() || '')
+    )
       paint();
   }
-  return { reset, restore, stage, run, manage, modelChanged };
+  return { reset, restore, stage, run, manage, modelChanged, openTask, place };
 }

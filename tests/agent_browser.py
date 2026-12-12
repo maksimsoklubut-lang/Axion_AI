@@ -1,6 +1,6 @@
 """Playwright with fixture LLM and HTTP auth/storage; RLS is tested separately in PostgreSQL."""
 
-import argparse, asyncio, json, shutil, threading, os
+import argparse, asyncio, json, shutil, threading, hashlib
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from http.server import ThreadingHTTPServer
@@ -17,6 +17,7 @@ class AgentFixture(BackendFixture):
         self.memory = ""
         self.lost_write_ack = False
         self.cloud_steps = []
+        self.routes = []
 
     async def route(self, route):
         req = route.request
@@ -104,14 +105,44 @@ class AgentFixture(BackendFixture):
             and req.method == "POST"
             and "bounded file workspace" in req.post_data_json["messages"][0]["content"]
         ):
+            prompt = req.post_data_json["messages"][0]["content"]
+            context = json.loads(prompt.split("\nCurrent task and observed DATA: ", 1)[1])
             actual = "qwen-fixture"
+            assert req.headers.get("authorization", "").startswith("Bearer ")
             if p.endswith("/smart-worker"):
                 actual = req.post_data_json["cloud_model"]
                 self.cloud_steps.append(actual)
-                assert req.headers.get("authorization", "").startswith("Bearer ")
-                assert (
-                    "Две строки данных" in req.post_data_json["messages"][0]["content"]
-                    or "file.replace" in req.post_data_json["messages"][0]["content"]
+            else:
+                assert req.headers.get("x-axion-session") == "fixture-scope"
+            self.routes.append(actual)
+            if "notes.md" in context["goal"]:
+                count = len(context["observations"])
+                actions = [
+                    ("file.write", {"path": "notes.md", "text": "Черновик"}),
+                    (
+                        "file.replace",
+                        {"path": "notes.md", "find": "Черновик", "replacement": "Готово"},
+                    ),
+                    ("finish", {"summary": "Заметка готова."}),
+                ]
+                tool, args = actions[count]
+                decision = dict(
+                    plan=["Записать", "Обновить", "Проверить"],
+                    outputs=["notes.md"],
+                    step=count + 1,
+                    tool=tool,
+                    args=args,
+                )
+                return await reply(
+                    json.dumps(
+                        {
+                            "type": "done",
+                            "model": actual,
+                            "content": json.dumps(decision, ensure_ascii=False),
+                            "tokens": 6,
+                        }
+                    ),
+                    typ="application/x-ndjson",
                 )
             self.step += 1
             plan = ["Прочитать таблицу", "Записать отчёт", "Проверить"]
@@ -127,6 +158,12 @@ class AgentFixture(BackendFixture):
                     {"path": "result.md", "find": "Черновик", "replacement": "Две строки данных"},
                 )
             else:
+                last = context["observations"][-1]
+                assert last["tool"] == "file.replace" and last["ok"]
+                assert (
+                    json.loads(last["data"])["sha256"]
+                    == hashlib.sha256("Две строки данных".encode()).hexdigest()
+                )
                 step, tool, args = 3, "finish", {"summary": "Отчёт сохранён."}
             decision = json.dumps(
                 dict(plan=plan, outputs=["result.md"], step=step, tool=tool, args=args),
@@ -137,6 +174,118 @@ class AgentFixture(BackendFixture):
                 typ="application/x-ndjson",
             )
         return await super().route(route)
+
+
+async def test_live_handoff(page, fixture, name, out):
+    """Keep local inference available while routing only one task to a cloud model."""
+    l = page.locator
+    fixture.lookup = "online"
+    await page.reload()
+    await expect(l("#serverText")).to_have_text("Сервер онлайн")
+    await expect(l(".assistant #agentPanel .agent-status")).to_have_text("Завершено")
+    await page.set_viewport_size({"width": 360, "height": 800})
+
+    async def set_policy(policy):
+        await l("#openSide").click()
+        await l("#settings").click()
+        await l('[data-section="agent"]').click()
+        await expect(l("#agentOptions")).to_be_enabled()
+        await expect(l("#agentProfile")).to_have_value("balanced")
+        await l("#agentApproval").select_option(policy)
+        await l("#agentDefaults button[type=submit]").click()
+        await expect(l("#agentSettingsMessage")).to_have_text("Настройки сохранены.")
+        await expect(l("#agentApproval")).to_have_value(policy)
+        await l("#prefs [data-close]").click()
+        await expect(l("#prefs")).not_to_be_visible()
+        if await l("#shade").is_visible():
+            await l("#collapse").click()
+
+    await set_policy("ask")
+    await l("#workMode").select_option("agent")
+    await l("#prompt").fill("Создай notes.md и обнови текст")
+    await l("#send").click()
+    status = l(".assistant #agentPanel .agent-status")
+    await expect(status).to_have_text("Нужно подтверждение")
+    current = list(fixture.tasks.values())[-1]
+    assert current["state"]["files"] == {}
+    await l("#agentPanel .agent-model").click()
+    await expect(l("#modelList .ws-row").filter(has_text="Qwen4")).to_be_enabled()
+    await l("#modelList .ws-row").filter(has_text="Gemini 3.1 Flash-Lite").click()
+    await expect(l("#composerModelName")).to_have_text("Авто")
+    await expect(l("#agentPanel .agent-model")).to_contain_text("Gemini 3.1 Flash-Lite")
+    await expect(status).to_have_text("Нужно подтверждение")
+    assert current["state"]["usage"]["requests"] == 1
+    if name == "chromium":
+        await page.screenshot(path=str(out / "agent-confirm.png"), animations="disabled")
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    dialogs = []
+
+    async def consent(dialog):
+        dialogs.append(dialog.message)
+        if len(dialogs) == 1:
+            await dialog.dismiss()
+        else:
+            await dialog.accept()
+
+    page.on("dialog", consent)
+    approve = l("#agentPanel .agent-continue")
+    await approve.click()
+    assert len(dialogs) == 1 and current["state"]["files"] == {}
+    await approve.click()
+    await expect(l("#agentPanel .agent-step")).to_contain_text("Изменить файл")
+    assert current["state"]["files"]["notes.md"]["data"] == "Черновик"
+    await l("#agentPanel .agent-inspect summary").click()
+    await expect(l("#agentPanel .agent-before")).to_contain_text("Черновик")
+    await expect(l("#agentPanel .agent-after")).to_contain_text("Готово")
+    assert current["state"]["permissions"]["approval"] == "ask"
+    await set_policy("all")
+    await expect(status).to_have_text("Нужно подтверждение")
+    await approve.click()
+    await expect(status).to_have_text("Завершено")
+    assert len(dialogs) == 2
+    assert current["state"]["files"]["notes.md"]["data"] == "Готово"
+    assert fixture.routes[-3:] == ["qwen-fixture", "gemini-3.1-flash-lite", "gemini-3.1-flash-lite"]
+    await l("#prompt").fill("Ещё раз собери notes.md")
+    await l("#send").click()
+    await expect(l("#messages .assistant")).to_have_count(3)
+    await expect(l("#messages .assistant").last.locator(".agent-status")).to_have_text("Завершено")
+    next_task = list(fixture.tasks.values())[-1]
+    assert next_task["state"]["permissions"]["approval"] == "all"
+    assert next_task["state"]["limits"]["steps"] == 15
+    assert fixture.routes[-3:] == ["qwen-fixture"] * 3 and len(dialogs) == 2
+    await l("[data-agent-open]").first.click()
+    await expect(l(".assistant").first.locator("#agentPanel .agent-files")).to_contain_text(
+        "result.md"
+    )
+    assert len(fixture.tasks) == 3
+    await page.evaluate("""() => {
+        const network = window.fetch;
+        let count = 0;
+        window.fetch = async (url, opts) => {
+            if (!String(url).endsWith('/api/chat') || ++count !== 2)
+                return network(url, opts);
+            await network(url, opts);
+            document.documentElement.dataset.pauseReady = 'true';
+            return new Promise((ok, reject) => opts.signal.addEventListener('abort',
+                () => reject(opts.signal.reason), { once: true }));
+        };
+    }""")
+    await l("#prompt").fill("Доработай notes.md")
+    await l("#send").click()
+    await expect(l("html")).to_have_attribute("data-pause-ready", "true")
+    await l("#agentPanel").get_by_role("button", name="Пауза").click()
+    await expect(status).to_have_text("Приостановлено")
+    paused = list(fixture.tasks.values())[-1]
+    assert paused["state"]["files"]["notes.md"]["data"] == "Черновик"
+    await l("#agentPanel .agent-model").click()
+    await l("#modelList .ws-row").filter(has_text="Gemma 4 31B").click()
+    await l("#agentPanel").get_by_role("button", name="Продолжить").click()
+    await expect(status).to_have_text("Завершено")
+    assert paused["state"]["files"]["notes.md"]["data"] == "Готово"
+    assert paused["state"]["usage"]["requests"] == 4
+    assert [entry["tool"] for entry in paused["state"]["log"]] == ["file.write", "file.replace"]
+    assert fixture.routes[-4:] == ["qwen-fixture"] * 2 + ["gemma-4-31b-it"] * 2
+    assert len(dialogs) == 3
 
 
 async def run(name, out):
@@ -195,6 +344,7 @@ async def run(name, out):
             if name == "chromium":
                 await page.screenshot(path=str(out / "agent-settings.png"), animations="disabled")
             await l("#prefs [data-close]").click()
+            await expect(l("#prefs")).not_to_be_visible()
             await l("#workMode").select_option("agent")
             await page.evaluate("""() => {
               const network = window.fetch;
@@ -225,7 +375,7 @@ async def run(name, out):
             await page.close()
             page = await ctx.new_page()
             page.set_default_timeout(6500)
-            page.on("dialog", lambda dialog: dialog.accept())
+            page.once("dialog", lambda dialog: dialog.accept())
             page.on("pageerror", lambda e: errors.append(str(e)))
             l = page.locator
             await page.goto(base)
@@ -280,10 +430,12 @@ async def run(name, out):
                 errors,
                 fixture.problems,
             )
+            await test_live_handoff(page, fixture, name, out)
+            assert not errors and not fixture.problems, (errors, fixture.problems)
             print(
                 name,
                 browser.version,
-                "passed: six viewports, guest signup, lost write acknowledgement, tab closure during request, lease expiry, explicit resume, retained budget, saved defaults, cross-model resume after reload and byte-exact download",
+                "passed: six viewports, guest signup, lost acknowledgement, tab recovery, retained budget, saved defaults, handoff with Kaggle online/offline, refused consent, all policies, previous files and byte-exact download",
             )
         except Exception:
             print(

@@ -44,11 +44,11 @@ export function mountWorkspace(api) {
   const extended = {
     ...api,
     projectId: () => projectId,
-    async explore() {
+    async explore(task) {
       const epoch = api.epoch();
       try {
-        const { showExplorer } = await import('./explorer.js?v=router-clean-1');
-        if (api.epoch() === epoch && !$('explorer').open) showExplorer(api);
+        const { showExplorer } = await import('./explorer.js?v=agent-handoff');
+        if (api.epoch() === epoch && !$('explorer').open) showExplorer(api, task);
       } catch {
         notify('Не удалось загрузить список моделей.');
       }
@@ -192,8 +192,8 @@ export function mountWorkspace(api) {
     nav.append(b);
   }
   window.addEventListener('hashchange', () => go(resolve() || 'home', true));
-  $('exploreModels').onclick = extended.explore;
-  $('composerModel').onclick = extended.explore;
+  $('exploreModels').onclick = () => extended.explore();
+  $('composerModel').onclick = () => extended.explore();
   $('toolsButton').onclick = () => {
     const list = $('toolsList');
     list.replaceChildren();
@@ -316,6 +316,7 @@ export function mountWorkspace(api) {
   };
   section = resolve() || 'home';
   return {
+    exploreTask: extended.explore,
     render() {
       const reset = api.epoch() !== lastEpoch;
       if (reset) {

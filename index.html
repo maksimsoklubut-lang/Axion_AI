@@ -17,7 +17,7 @@
     <link rel="stylesheet" href="style.css" />
     <script src="src/theme-init.js?v=simple-1"></script>
     <link rel="stylesheet" href="workspace.css?v=email-auth-1" />
-  <link rel="stylesheet" href="agent.css?v=settings-1">
+  <link rel="stylesheet" href="agent.css?v=handoff-2">
   </head>
   <body>
     <a class="skip" href="#prompt">К сообщению</a>
@@ -613,6 +613,6 @@
     <input hidden type="file" id="agentFiles" multiple accept=".md,.txt,.csv,.json,.js,.ts,.py,.html,.css,.yaml,.yml,.xml">
     <dialog id="agentManage" aria-labelledby="agentManageHeading"><header><h2 id="agentManageHeading">Задачи и память</h2><button data-close aria-label="Закрыть">×</button></header><label class="ws-field">Моя заметка для агента<textarea id="agentMemory" maxlength="1200"></textarea></label><p>Пустая заметка удаляет запись. Использование заметки задаётся в настройках агента.</p><button id="agentSaveMemory">Сохранить заметку</button><h3>Сохранённые задачи</h3><div id="agentTasks"></div></dialog>
     <script src="config.js"></script>
-    <script type="module" src="app.js?v=agent-settings-1"></script>
+    <script type="module" src="app.js?v=agent-handoff-2"></script>
   </body>
 </html>

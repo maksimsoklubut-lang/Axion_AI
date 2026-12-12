@@ -109,6 +109,34 @@ test('checkpoint survives reload; replacement requires approval, spent calls are
   assert.equal(done.files['answer.md'].data, 'final');
   assert.equal(done.usage.requests, 3);
 });
+test('a new model sees completed steps beyond the last five observations, including after replanning', async () => {
+  const h = harness('Prepare answer.md', 15);
+  const labels = ['Draft', 'Notes', 'Sources', 'Check', 'Parse', 'Save', 'Edit', 'Verify'];
+  const spec = { plan: labels };
+  const files = ['answer.md', 'a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'];
+  const pending = await drive(h, [
+    ...files.map((path, i) => call(i + 1, 'file.write', { path, text: 'draft' }, spec)),
+    call(7, 'file.replace', { path: 'answer.md', find: 'draft', replacement: 'ready' }, spec),
+  ]);
+  assert.equal(pending.status, 'waiting_for_approval');
+  const revised = context({ ...pending, plan: ['New step', 'Draft', 'Edit'] });
+  assert.deepEqual(revised.completedSteps, [2]);
+  const done = await drive(
+    h,
+    [
+      (ctx) => {
+        assert.equal(ctx.observations.length, 5);
+        assert.deepEqual(ctx.completedSteps, [1, 2, 3, 4, 5, 6, 7]);
+        return call(8, 'finish', { summary: 'Ready' }, spec);
+      },
+    ],
+    { approved: true, model: 'second' },
+  );
+  assert.equal(done.status, 'completed');
+  assert.equal(done.files['answer.md'].data, 'ready');
+  assert.equal(done.usage.requests, 8);
+  assert.equal(done.log.length, 7);
+});
 test('premature text, missing artifacts, invalid arguments and exhausted budgets never complete', async () => {
   const h = harness('Prepare answer.md', 2);
   const s = await drive(h, [

@@ -122,6 +122,34 @@
 #agentPanel[hidden] {
   display: none;
 }
+.assistant #agentPanel {
+  margin: 8px 0;
+  padding: 0;
+  width: 100%;
+  border: 0;
+}
+[data-agent-open]:has(+ #agentPanel:not([hidden])) {
+  display: none;
+}
+.agent-model-status {
+  color: var(--muted);
+  font-size: 13px;
+}
+#agentPanel .agent-model {
+  color: var(--ink);
+  background: transparent;
+  border-color: transparent;
+}
+#agentPanel .agent-model:hover {
+  background: var(--raised);
+}
+#agentPanel .agent-model .glyph {
+  order: 1;
+}
+#agentPanel summary {
+  cursor: pointer;
+  padding: 7px 0;
+}
 .agent-head,
 .agent-actions {
   display: flex;
@@ -162,7 +190,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 12px;
+  background: var(--raised);
+  border-radius: 6px;
+  padding: 10px 12px;
+  line-height: 1.55;
 }
+.agent-before { color: var(--muted); }
+.agent-after { color: var(--accent); }
 #agentManage {
   width: min(450px, calc(100vw - 24px));
   max-height: 85dvh;

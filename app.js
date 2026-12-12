@@ -2,7 +2,7 @@ import {modeFor} from './src/agent/modes.js';
 import { createGuestReminder } from './src/guest-reminder.js?v=1';
 import { authModes,validPassword,authMessage,callbackURL } from './src/email-auth.js?v=1';
 import { saveGuestDraft, takeGuestDraft, clearGuestDraft, composerCanSubmit } from './src/guest-draft.js?v=1';
-import { mountWorkspace } from './src/workspace/workspace.js?v=agent-6';
+import { mountWorkspace } from './src/workspace/workspace.js?v=agent-handoff';
 import { keySourceName, failureText, keyProvider, routeKeySource } from './src/openrouter-status.js?v=5';
 import { modelName, isGuestGemma,GUEST_GEMMA_IDS,canSelect, cloudRequestModel, outputCap, supportsThinking, isAdvancedGoogle, thinkingModes, normalizeThinking, THINKING_LABELS } from './src/workspace/registry.js?v=router-clean-1';
 import { recordUsage } from './src/workspace/telemetry.js';
@@ -23,8 +23,8 @@ import {
   safeLink,
   sameTarget,
 } from './src/data.js';
-import { Backend } from './src/service.js?v=agent-6';
-import { messageNode, clearPreview } from './src/messages.js';
+import { Backend } from './src/service.js?v=agent-handoff';
+import { messageNode, clearPreview } from './src/messages.js?v=agent-handoff';
 import {
   installShell,
   fitPrompt,
@@ -70,10 +70,10 @@ const ready = () => !!chatTarget() && (!!owner() || (chatTarget()?.guest===true&
 const localReady = () => ready() && chatTarget()?.provider !== 'gemini';
 let agentPanel, agentPromise;
 const agentCloudConsent = new Set();
-function agentModel(target) {
+function agentModel(target, selection = selectedModel) {
   if (!target) return null;
   if (target.provider !== 'gemini') return 'local';
-  return target.models?.length === 1 ? target.models[0] : target.modelSelection ? selectedModel : 'auto';
+  return target.models?.length === 1 ? target.models[0] : target.modelSelection ? selection : 'auto';
 }
 let cloudConsentEpoch = -1, guestConsentEpoch=-1;
 let thinkingScope='', thinkingChoice=new Map();
@@ -361,6 +361,16 @@ new ResizeObserver(() => {
 const pageSize = () => Number($('historyPage').value) || 48;
 const messageContext = {
   epoch: () => epoch,
+  async openTask(id) {
+    if (locked() || !owner()) return;
+    const mine = epoch;
+    try {
+      const panel = await loadAgent();
+      if (epoch === mine) await panel.openTask(id);
+    } catch (error) {
+      if (epoch === mine) errorNotice(error);
+    }
+  },
   canFetch: (f) =>
     !!owner() && live()?.instance === f.instance && /^[a-f0-9]{32}$/.test(f.id || ''),
   file: async (f) => {
@@ -394,6 +404,7 @@ function renderMessages(jump = true, end = current()?.messages?.length || 0) {
       visibleMessages += remaining - next;
       remaining = next;
       host.insertBefore(batch, first);
+      agentPanel?.place();
       if (remaining) more.textContent = 'Предыдущие сообщения · ' + remaining;
       else more.remove();
       $('thread').scrollTop += first.getBoundingClientRect().top - before;
@@ -402,6 +413,7 @@ function renderMessages(jump = true, end = current()?.messages?.length || 0) {
   }
   for (const m of rows.slice(start, end)) frag.append(messageNode(m, messageContext));
   host.replaceChildren(frag);
+  agentPanel?.place();
   if (jump) {
     following = true;
     goBottom();
@@ -922,6 +934,11 @@ function showSignup(reminder=false){
 }
 async function send(options = {}) {
   if(locked())return;
+  const resume = options.agentResume;
+  if (resume && (!owner() || conflict || resume.owner !== owner() || resume.chat_id !== active)) {
+    notify('Откройте задачу в исходном чате и проверьте синхронизацию.');
+    return;
+  }
   if(!owner()&&!ready()){
     if(!(options.text||$('prompt').value).trim())return;
     if(!isGuestGemma(selectedModel)){showSignup();return;}
@@ -930,20 +947,25 @@ async function send(options = {}) {
     try{await service?.refreshGuest(true);}finally{if(!validJob(check))return;finish(check);}
     if(!ready()){notify(service?.guestDiagnostic?.()||'Гостевая Gemma пока недоступна. Повторите попытку.');return;}
   }
-  if(!ready())return;
-  const attachments = options.attachments || files.slice(),
+  if(!resume && !ready())return;
+  const attachments = resume ? [] : options.attachments || files.slice(),
     text =
       options.agentResume?.state.goal || options.text ||
       $('prompt').value.trim() ||
       (attachments.length ? 'Проанализируй вложения.' : '');
   if (!text) return;
-  const target = chatTarget();
-  if (!target) return;
+  const selection = resume ? options.taskModel : selectedModel;
+  const target = resume ? service.agentTarget(selection) : chatTarget();
+  if (!target) {
+    agentPanel?.modelChanged();
+    notify('Выбранная модель недоступна. Выберите другую модель для задачи.');
+    return;
+  }
   const cloudModel =
     target.provider === 'gemini' && target.modelSelection
       ? target.models.length === 1
         ? target.models[0]
-        : selectedModel
+        : selection
       : undefined;
   const choice=options.agentResume?'agent':options.branch?'chat':$('workMode').value;
   const mode=modeFor(choice,text,owner(),supportsThinking(cloudModel||'local',target));
@@ -982,7 +1004,7 @@ async function send(options = {}) {
       notify('У выбранной модели нет доступного источника ключа.');
       return;
     }
-    const model = agentModel(target);
+    const model = agentModel(target, selection);
     const source = isOr ? target.openrouterSource : googleSource;
     const permission = JSON.stringify([target.base, model, source]);
     if(!agentCloudConsent.has(permission)) {
@@ -1006,7 +1028,7 @@ async function send(options = {}) {
     const job=begin('agent');if(!job)return;job.target=target;
     try{
       const panel=await loadAgent();if(!validJob(job))return;
-      await panel.run({job,goal:text,model:agentModel(target),target,resume:options.agentResume,approved:options.agentApproved,
+      await panel.run({job,goal:text,model:agentModel(target, selection),target,resume,approved:options.agentApproved,
         params:{...(routedModel?{cloud_model:routedModel}:{}),reasoning_effort:reasoningEffort,...(isOr?{openrouter_consent:true,openrouter_source:target.openrouterSource}:{}),...(isGoogle&&googleSource?{google_consent:true,google_source:googleSource,google_advanced_consent:advancedGoogle}:{})},
         async prepareChat(id,row){if(!validJob(job))throw Error('Сессия изменилась.');
           const c=current()||{...makeChat(),id};if(!chats.includes(c))chats.unshift(c);active=c.id;archive=false;
@@ -1379,21 +1401,31 @@ async function start() {
   }
 }
 async function loadAgent(){
- if(!agentPromise)agentPromise=import('./src/agent/panel.js').then(({createPanel})=>agentPanel=createPanel({
+ if(!agentPromise)agentPromise=import('./src/agent/panel.js?v=handoff').then(({createPanel})=>agentPanel=createPanel({
    db:()=>db,service:()=>service,owner,life:()=>accountLife.signal,epoch:()=>epoch,chat:current,chatId:()=>active||newId(),open:selectChat,
-   model:()=>agentModel(chatTarget()), modelLabel:id=>modelName(id,routeTarget())||id,
-   explore:()=>$('composerModel').click(), mode:()=>$('workMode').value,scroll:()=>requestAnimationFrame(()=>$('agentPanel').scrollIntoView({block:'nearest'})),
-   resume:(r,approved)=>send({agentResume:r,agentApproved:approved}),
-   async completed(r,job){const c=current(),m=c?.messages.find(m=>m.meta==='Axion Agent · '+r.id);if(m&&validJob(job)){m.content=r.state.summary+'\n\n'+r.state.outputs.join(' · ');await save(c,job);if(validJob(job))renderMessages(false);}}
+   modelLabel:id=>modelName(id,service.cloudLive() || routeTarget())||id,
+   explore:task=>workspace.exploreTask(task), locked,
+   mode:()=>$('workMode').value,scroll:()=>requestAnimationFrame(()=>$('agentPanel').scrollIntoView({block:'nearest'})),
+   resume:(r,approved,taskModel)=>send({agentResume:r,agentApproved:approved,taskModel}),
+   async completed(r, job) {
+     const chat = current();
+     const marker = chat?.messages.find(m => m.meta === 'Axion Agent · ' + r.id);
+     if (!marker || !validJob(job)) return;
+     marker.content = r.state.summary;
+     await save(chat, job);
+     if (validJob(job)) renderMessages(false);
+   }
  })).catch(e=>{agentPromise=null;throw e;});
  return agentPromise;
 }
 $('prefs').addEventListener('workspace-settings', async (event) => {
   if (event.detail !== 'agent') return;
   const mine = epoch;
+  $('agentOptions').disabled = true;
+  $('agentSettingsMessage').textContent = '';
   try {
     const { showAgentSettings } = await import('./src/agent/preferences.js');
-    if (mine === epoch) showAgentSettings(owner);
+    if (mine === epoch && $('prefs').open) showAgentSettings(owner);
   } catch (error) { errorNotice(error); }
 });
 $('manageAgent').onclick=async()=>{if(!owner())return showSignup();$('prefs').close();try{await (await loadAgent()).manage();}catch(e){errorNotice(e);}};
@@ -1419,7 +1451,6 @@ workspace = mountWorkspace({
     if(owner()&&!canSelect(id,routeTarget()))return false;
     if(!owner()&&!isGuestGemma(id))return false;
     selectedModel = id;
-    agentPanel?.modelChanged();
     advisory();
     controls();
     return true;

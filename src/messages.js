@@ -276,7 +276,12 @@ export function messageNode(m, context) {
   const user = m.role === 'user',
     box = el('article', 'message ' + (user ? 'user' : 'assistant'));
   box.setAttribute('aria-label', user ? 'Ваше сообщение' : 'Ответ Axion');
-  if (!user) box.append(author());
+  const taskId = !user && m.meta?.match(/^Axion Agent · ([a-f0-9-]{36})$/i)?.[1];
+  if (!user) {
+    const heading = author();
+    if (taskId) heading.append(' Agent');
+    box.append(heading);
+  }
   if (m.activity?.length) box.append(activityPanel(m.activity).box);
   if (m.reason) box.append(reasoningPanel(m.reason, m.thinkingMs).box);
   const body = el('div', 'body');
@@ -298,12 +303,23 @@ export function messageNode(m, context) {
   }
   for (const f of m.artifacts || []) box.append(fileCard(f, context));
   if (sources.length) box.append(sourcesPanel(sources));
-  if (m.meta || m.incomplete)
+  if (taskId && context.openTask) {
+    const open = button('Открыть задачу', 'branch', 'ws-button');
+    open.append('Открыть задачу');
+    open.dataset.agentOpen = taskId;
+    open.onclick = () => context.openTask(taskId);
+    box.append(open);
+    if (m.content === 'Рабочая область задачи') {
+      body.remove();
+      return box;
+    }
+  }
+  if ((m.meta && !taskId) || m.incomplete)
     box.append(
       el(
         'div',
         'meta',
-        [m.meta?.startsWith('Axion Agent · ')?'Axion Agent':m.meta, m.incomplete ? 'Ответ не завершён' : ''].filter(Boolean).join(' · '),
+        [taskId ? '' : m.meta, m.incomplete ? 'Ответ не завершён' : ''].filter(Boolean).join(' · '),
       ),
     );
   const actions = el('div', 'message-actions');

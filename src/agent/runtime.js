@@ -108,9 +108,12 @@ export function catalog(s) {
     .map((t) => [t.id, t.description, t.schema]);
 }
 export function context(s, memory) {
+  // Match by label because replanning can change the order of earlier steps.
+  const confirmed = new Set(s.log.filter((e) => e.ok).map((e) => e.label));
   return {
     goal: s.goal,
     plan: s.plan,
+    completedSteps: s.plan.flatMap((label, index) => (confirmed.has(label) ? [index + 1] : [])),
     outputs: s.outputs,
     required: s.required,
     project: s.project,

@@ -47,24 +47,29 @@ export class Backend {
     const local = this.live();
     return local ? (this.state === 'online' ? local : null) : this.cloudLive();
   }
-  async refreshCloud(force = false) {
+  agentTarget(model) {
+    if (!this.account().owner) return null;
+    if (model === 'auto') return this.chatTarget();
+    if (model === 'local') return this.state === 'online' ? this.live() : null;
+    const cloud = this.cloudLive();
+    if (!cloud?.models.includes(model)) return null;
+    if (!cloud.modelSelection) return this.live() ? null : cloud;
+    return { ...cloud, agentModel: model, agentEpoch: this.account().epoch };
+  }
+  async refreshCloud(force = false, forAgent = false) {
     const context = this.account();
     if(!context.owner)return this.refreshGuest(force);
+    // The task picker can request a cloud catalogue alongside a healthy local route.
+    // Background heartbeats must neither start those probes nor invalidate an active handoff.
+    if (this.live() && !forAgent) return;
     // Reuse a recently verified cloud route; avoid an Edge Function call every heartbeat.
-    if (!force && !this.live() && this.cloudLive() && this.cloud.expires - Date.now() > 60000) return;
-    if (!force && !this.live() && this.cloudProbe?.owner === context.owner &&
+    if (!force && this.cloudLive() && this.cloud.expires - Date.now() > 60000) return;
+    if (!force && !forAgent && this.cloudProbe?.owner === context.owner &&
         this.cloudProbe.epoch === context.epoch && this.cloudProbe.until > Date.now()) return;
     const seq = (this.cloudSeq || 0) + 1;
     this.cloudSeq = seq;
     const valid = () => seq === this.cloudSeq && this.account().epoch === context.epoch &&
       this.account().owner === context.owner;
-    if (!context.owner || this.live()) {
-      const hadCloud = this.cloud || this.cloudStatus;
-      this.cloud = null;
-      this.cloudStatus = null;
-      if (hadCloud) this.changed(false);
-      return;
-    }
     this.cloudProbe = { owner: context.owner, epoch: context.epoch, until: Date.now() + 30000 };
     this.cloudStatus = { owner: context.owner, epoch: context.epoch, text: 'Проверка облачного API…' };
     let failure = 'Не удалось подключиться к Edge Function (сеть, CORS или тайм-аут).';
@@ -119,7 +124,7 @@ export class Backend {
       if (target.openrouterSource) target.models.push(...target.openrouterModels.map(m=>m.id));
       target.legacyGlmThinking = Array.isArray(info.models) && info.models.includes('glm-4.7-flash-thinking') && !(info.router_version >= 6);
       if (target.modelSelection && !target.models.length) {failure='Облачный сервер не объявил поддерживаемые модели.';throw Error();}
-      if (valid() && !this.live()) {
+      if (valid() && (forAgent || !this.live())) {
         this.cloud = { owner: context.owner, epoch: context.epoch, target, expires: Date.now() + 180000 };
         this.cloudStatus = { owner: context.owner, epoch: context.epoch, text: 'Облачный API доступен.' };
         this.changed(false);
@@ -231,7 +236,20 @@ export class Backend {
     const valid = () => context.owner && this.account().epoch === context.epoch &&
       this.account().owner === context.owner;
     const base = new URL(this.config.supabaseUrl);
-    const available = () => !this.live() && sameTarget(this.cloudLive(), target);
+    const payload = JSON.parse(options.body || '{}');
+    const requestedModel = payload.cloud_model || '';
+    const available = () => {
+      const current = this.cloudLive();
+      if (!sameTarget(current, target)) return false;
+      if (!target.agentModel) return !this.live();
+      return context.epoch === target.agentEpoch && requestedModel === target.agentModel && current.modelSelection &&
+        current.models.includes(requestedModel) &&
+        routeKeySource(requestedModel, current) === routeKeySource(requestedModel, target);
+    };
+    if (target.agentModel && valid() && context.epoch === target.agentEpoch && this.live()) {
+      options.signal?.throwIfAborted();
+      await this.refreshCloud(false, true);
+    }
     if (path !== '/api/chat' || options.method !== 'POST' || !valid() || !available() ||
       target.base !== base.origin + CLOUD_PATH ||
       base.protocol !== 'https:' || !base.hostname.endsWith('.supabase.co'))
@@ -240,8 +258,6 @@ export class Backend {
     if (error || !valid() || data.session?.user.id !== context.owner) throw Error('Войдите снова.');
     if (!available()) throw Error('Облачный маршрут изменился. Выберите доступную модель.');
     options.signal?.throwIfAborted();
-    let requestedModel='';
-    try {requestedModel=JSON.parse(options.body || '{}').cloud_model || '';} catch {}
     const backoff=this.openrouterBackoff?.(requestedModel,target);
     if(backoff)throw Error(failureText(backoff));
     const response = await fetch(target.base, {
@@ -255,7 +271,7 @@ export class Backend {
       const result = await response.json().catch(() => ({}));
       const f=this.recordOpenrouterFailure?.(response.status,result,requestedModel,target);
       if(f)throw Error(failureText(f));
-      if(result.error==='key_source_changed')void this.refreshCloud(true);
+      if(result.error==='key_source_changed')void this.refreshCloud(true, Boolean(target.agentModel));
       throw Error(result.error === 'google_advanced_not_allowed' ? 'Новые Gemini не разрешены для текущего ключа. Проверьте Community Keys и настройки сервера.' : result.error === 'key_source_changed' ? 'Доступ к ключу изменился. Обновите подключение и повторите.' : response.status === 402 ? 'Квота или бюджет OpenRouter исчерпаны.' : result.error === 'user_quota' ? 'Достигнут персональный лимит аккаунта. Попробуйте позже.' :
         result.error === 'global_quota' ? 'Общий тестовый лимит Axion исчерпан. Попробуйте позже.' : result.error === 'model_quota' ? 'Лимит выбранной модели. Дождитесь восстановления квоты.' :
         result.error === 'model_context_limit' ? 'Контекст слишком длинный для выбранной модели. Сократите историю.' :
