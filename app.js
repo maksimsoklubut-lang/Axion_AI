@@ -967,7 +967,7 @@ function message(m, j) {
   }
   const content = add('content')
   if (mine || busy) {
-    content.textContent = m.content
+    content.textContent = busy ? (active.visibleContent ?? m.content) : m.content
     content.style.whiteSpace = 'pre-wrap'
   } else {
     try {
@@ -1064,6 +1064,11 @@ function render(scroll = false, last = false) {
 async function command(action) {
   if (!active?.id) return
   const prev = active
+  // The server may have finished while the last characters are still being displayed.
+  if (action === 'cancel' && ['done', 'error', 'canceled'].includes(prev.status)) {
+    prev.finishTyping?.()
+    return
+  }
   const status = await control(prev.id, action)
   if (active === prev) {
     active.status = status
@@ -1215,18 +1220,111 @@ async function send(index) {
 async function monitor(job) {
   const m = job.message
   Object.assign(m, { trace: [], sources: [], content: '', files: [] })
-  let scheduled = false
+  // Keep the complete server response for persistence; animate only its presentation.
+  job.visibleContent = ''
+  let renderFrame = null,
+    typingFrame = null,
+    drained,
+    skipTyping = false,
+    segmentedText,
+    segments
+  const segmenter = typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null
+  function display(next) {
+    const previous = job.visibleContent
+    if (previous === next) return
+    job.visibleContent = next
+    if (current !== job.chat) return
+    const box = $('#messages')
+    const node = box.lastElementChild?.querySelector('.content')
+    if (!node || box.childElementCount !== job.chat.messages.length) {
+      refresh()
+      return
+    }
+    const tail = area.scrollHeight - area.scrollTop - area.clientHeight < 110
+    if (next.startsWith(previous) && node.childNodes.length === 1 &&
+        node.firstChild.nodeType === 3 && node.firstChild.data === previous)
+      node.firstChild.appendData(next.slice(previous.length))
+    else node.textContent = next
+    if (tail) area.scrollTop = area.scrollHeight
+  }
+  function settle() {
+    if (job.visibleContent === m.content && drained) {
+      const resolve = drained
+      drained = null
+      resolve()
+    }
+  }
+  function revealAll() {
+    if (typingFrame !== null) cancelAnimationFrame(typingFrame)
+    typingFrame = null
+    display(m.content)
+    settle()
+  }
+  job.finishTyping = () => {
+    skipTyping = true
+    revealAll()
+  }
+  function scheduleTyping() {
+    if (skipTyping || document.hidden || current !== job.chat) {
+      revealAll()
+      return
+    }
+    if (job.visibleContent === m.content) {
+      settle()
+      return
+    }
+    if (typingFrame === null) typingFrame = requestAnimationFrame(typeCharacter)
+  }
+  function typeCharacter() {
+    typingFrame = null
+    if (skipTyping || document.hidden || current !== job.chat) return revealAll()
+    const offset = job.visibleContent.length
+    if (!m.content.startsWith(job.visibleContent)) {
+      // The final server result is authoritative if it corrects earlier deltas.
+      return revealAll()
+    }
+    if (offset < m.content.length) {
+      if (segmenter && segmentedText !== m.content) {
+        segmentedText = m.content
+        segments = segmenter.segment(m.content)
+      }
+      const part = segments?.containing(offset)
+      const end = part
+        ? part.index + part.segment.length
+        : offset + (m.content.codePointAt(offset) > 0xffff ? 2 : 1)
+      // Exactly one visible grapheme per animation frame, even for large batches.
+      display(m.content.slice(0, end))
+    }
+    scheduleTyping()
+  }
   function refresh() {
-    if (!scheduled) {
-      scheduled = true
-      requestAnimationFrame(() => {
-        scheduled = false
+    if (renderFrame === null) {
+      renderFrame = requestAnimationFrame(() => {
+        renderFrame = null
         if (current === job.chat) render(false, true)
       })
     }
   }
+  const onVisibility = () => {
+    if (document.hidden) revealAll()
+    else scheduleTyping()
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+  function waitForTyping() {
+    if (job.visibleContent === m.content) return Promise.resolve()
+    return new Promise((resolve) => {
+      drained = resolve
+      scheduleTyping()
+    })
+  }
   function event(e) {
-    if (e.type === 'delta') m.content += e.text
+    if (e.type === 'delta') {
+      m.content += e.text
+      scheduleTyping()
+      return
+    }
     if (e.type === 'status') m.trace.push(e.text)
     if (e.type === 'source') m.sources.push({ title: e.title, url: e.url })
     if (e.type === 'model') m.model = e.model
@@ -1242,8 +1340,12 @@ async function monitor(job) {
         refresh()
       }
     })
-    if (row.status === 'done') m.content = row.result || m.content
-    else {
+    job.status = row.status
+    if (row.status === 'done') {
+      m.content = row.result || m.content
+      scheduleTyping()
+    } else {
+      job.finishTyping()
       const reasons = {
         INVALID_REQUEST: t(
           'Проверьте размер запроса, выбранную модель и поддержку изображений',
@@ -1262,13 +1364,18 @@ async function monitor(job) {
     delete m.job
     if (job.temp) await control(job.id, 'delete')
     else await flush()
+    await waitForTyping()
   } catch (e) {
+    job.finishTyping()
     notify(e)
     m.error = t(
       'Связь прервалась. Обновите страницу для проверки задачи.',
       'Connection lost. Reload to check the task.',
     )
   } finally {
+    document.removeEventListener('visibilitychange', onVisibility)
+    if (renderFrame !== null) cancelAnimationFrame(renderFrame)
+    if (typingFrame !== null) cancelAnimationFrame(typingFrame)
     active = null
     toolbar()
     side()
