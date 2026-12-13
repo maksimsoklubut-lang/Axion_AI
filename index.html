@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101011" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Axion AI</title>
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="vendor/katex.min.css" />
+    <link rel="stylesheet" href="vendor/github-dark.min.css" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="studio.css" />
+    <script src="vendor/lucide.min.js" defer></script>
+    <script src="vendor/supabase.js" defer></script>
+    <script src="vendor/marked.min.js" defer></script>
+    <script src="vendor/purify.min.js" defer></script>
+    <script src="vendor/highlight.min.js" defer></script>
+    <script src="vendor/katex.min.js" defer></script>
+    <script src="vendor/auto-render.min.js" defer></script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <div id="veil"></div>
+    <aside id="side">
+      <div class="brand">
+        <img src="logo.svg" width="31" alt="" />Axion AI<button
+          class="icon"
+          id="collapse"
+          data-i="panel-left"
+        ></button>
+      </div>
+      <nav id="nav"></nav>
+      <div class="sidescroll">
+        <div id="projects"></div>
+        <div id="recent"></div>
+      </div>
+      <div class="account" id="account"></div>
+    </aside>
+    <main id="main">
+      <header>
+        <button class="icon" id="expand" data-i="panel-left"></button
+        ><button class="icon" id="quick-new" data-i="square-pen"></button><button id="model"></button>
+        <div class="spacer"></div>
+        <button id="network"></button><span class="divider"></span
+        ><button class="icon" id="private" data-i="message-circle-dashed"></button>
+      </header>
+      <section id="conversation" hidden><div id="messages" class="measure"></div></section>
+      <div id="home">
+        <canvas id="wave" aria-hidden="true"></canvas>
+        <div id="welcome">
+          <img src="logo.svg" alt="" width="76" />
+          <h1></h1>
+        </div>
+      </div>
+      <section id="input-area" class="measure">
+        <div id="project-label"></div>
+        <div id="composer">
+          <div id="attachments"></div>
+          <textarea id="question" rows="1" maxlength="160000"></textarea>
+          <div class="tools">
+            <button id="attach" class="icon" data-i="plus"></button
+            ><input id="upload" type="file" multiple hidden /> <button id="mode"></button
+            ><button class="icon" data-i="globe" id="web"></button>
+            <div class="spacer"></div>
+            <button id="pause" class="icon" hidden></button
+            ><button class="icon" id="mic" data-i="mic"></button
+            ><button class="icon" id="send" data-i="arrow-up"></button>
+          </div>
+        </div>
+        <div id="ideas"></div>
+      </section>
+      <footer></footer>
+    </main>
+    <dialog id="modal"></dialog>
+    <div id="menu" hidden></div>
+    <div id="notice" role="status" hidden></div>
+  </body>
+</html>

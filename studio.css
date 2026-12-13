@@ -1,0 +1,281 @@
+dialog.studio-shell {
+  width: min(1220px, 96vw);
+  height: min(910px, 92dvh);
+  max-width: 100vw;
+  max-height: 100dvh;
+  padding: 0;
+  background: var(--panel);
+  overflow: hidden;
+}
+.studio-shell[open] {
+  display: flex;
+  flex-direction: column;
+}
+.studio-shell :is(input, textarea, select):focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.studio-shell :is(button, input, select) {
+  font-size: 13px;
+}
+.studio-shell :is(button, select) {
+  padding: 8px 11px;
+  gap: 7px;
+  line-height: 1.45;
+  min-height: 36px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.studio-shell :is(button:disabled, select:disabled) {
+  cursor: default;
+}
+.studio-shell .studio-icon {
+  padding: 0;
+  width: 34px;
+  flex: none;
+  color: var(--muted);
+}
+.studio-shell .studio-icon:hover {
+  color: var(--text);
+}
+.studio-top,
+.studio-bottom,
+.studio-bar,
+.studio-instruct,
+.studio-export,
+.studio-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.studio-top {
+  border-bottom: 1px solid var(--line);
+  padding: 11px 14px;
+}
+.studio-brand {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  padding: 0 10px 0 5px;
+}
+.studio-brand svg,
+.studio-instruct svg {
+  color: var(--accent);
+}
+.studio-shell .studio-name {
+  flex: 1;
+  background: transparent;
+  border-color: transparent;
+  font-weight: 500;
+  min-width: 0;
+  padding: 7px 9px;
+}
+.studio-shell .studio-name:hover {
+  background: var(--hover);
+}
+.studio-shell .studio-preview[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.studio-shell .studio-save,
+.studio-shell .studio-download {
+  background: var(--hover);
+}
+.studio-shell .studio-download:hover,
+.studio-shell .studio-save:hover {
+  background: var(--line);
+}
+.studio-shell .studio-save.studio-dirty,
+.studio-shell .studio-download {
+  background: var(--text);
+  color: var(--bg);
+}
+.studio-shell .studio-download:hover,
+.studio-shell .studio-save.studio-dirty:hover {
+  opacity: 0.85;
+}
+.studio-bar {
+  gap: 3px;
+  padding: 4px 15px 4px 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.studio-shell .studio-history {
+  color: var(--muted);
+  font-size: 12px;
+  border: 0;
+  max-width: 55%;
+}
+.studio-gap {
+  flex: 1;
+}
+.studio-shell .studio-run {
+  margin-left: 7px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  padding: 4px 8px;
+  min-height: 30px;
+}
+.studio-count {
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.studio-body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.studio-shell .studio-editor,
+.studio-frame {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+.studio-shell .studio-editor {
+  font:
+    14px/1.76 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    'Liberation Mono',
+    monospace;
+  color: var(--text);
+  letter-spacing: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 24px;
+  resize: none;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  caret-color: var(--accent);
+}
+dialog.studio-shell .studio-editor:focus {
+  outline: 0;
+}
+.studio-editor::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.studio-frame {
+  border-left: 1px solid var(--line);
+  background: white;
+}
+.studio-frame iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  color-scheme: light;
+}
+.studio-bottom {
+  justify-content: space-between;
+  padding: 12px 16px;
+  gap: 18px;
+  border-top: 1px solid var(--line);
+}
+.studio-export .studio-type {
+  background: var(--panel);
+}
+.studio-instruct {
+  width: 100%;
+  max-width: 580px;
+  gap: 2px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 3px 5px 3px 12px;
+  background: var(--bg);
+}
+.studio-instruct:focus-within {
+  border-color: var(--muted);
+}
+.studio-instruct .studio-prompt {
+  flex: auto;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+  outline: 0;
+}
+.studio-instruct .studio-prompt:focus {
+  outline: 0;
+}
+.studio-instruct .studio-icon {
+  background: var(--hover);
+  min-height: 32px;
+  width: 32px;
+  border-radius: 50%;
+}
+.studio-instruct .studio-icon svg {
+  color: var(--text);
+}
+.studio-status {
+  padding: 8px 20px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.studio-status.studio-error {
+  color: var(--accent);
+}
+@media (max-width: 740px) {
+  dialog.studio-shell {
+    width: 100%;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  .studio-brand,
+  .studio-count,
+  .studio-split .studio-editor {
+    display: none;
+  }
+  .studio-top,
+  .studio-bar,
+  .studio-bottom {
+    gap: 3px;
+    padding: 7px 9px;
+  }
+  .studio-top button:not(.studio-icon) {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  .studio-top button:not(.studio-icon) svg {
+    display: none;
+  }
+  .studio-shell .studio-name {
+    padding: 6px;
+  }
+  .studio-shell .studio-history {
+    font-size: 11px;
+    padding: 4px;
+  }
+  .studio-frame {
+    border: 0;
+  }
+  .studio-bottom {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    padding: 12px;
+  }
+  .studio-instruct {
+    max-width: none;
+  }
+  .studio-export {
+    width: 100%;
+  }
+  .studio-export > * {
+    flex: 1;
+  }
+  .studio-shell .studio-editor {
+    font-size: 16px;
+    padding: 16px;
+  }
+  .studio-shell .studio-name,
+  .studio-instruct .studio-prompt {
+    font-size: 16px;
+  }
+}
